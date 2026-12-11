@@ -1,0 +1,31 @@
+{
+  "name": "kitchenflow",
+  "private": true,
+  "description": "KitchenFlow: painel de cozinha (KDS) para portfólio",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "postinstall": "npm run build -w @kitchenflow/shared",
+    "build:shared": "npm run build -w @kitchenflow/shared",
+    "dev:api": "npm run dev -w @kitchenflow/api",
+    "dev:web": "npm run dev -w @kitchenflow/web",
+    "build": "npm run build:shared && npm run build -w @kitchenflow/api && npm run build -w @kitchenflow/web",
+    "db:migrate": "npm run migration:run -w @kitchenflow/api",
+    "db:up": "docker compose up -d db",
+    "dev:mobile": "npm run start -w @kitchenflow/mobile"
+  },
+  "devDependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "typescript": "~6.0.2"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

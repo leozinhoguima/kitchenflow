@@ -1,0 +1,51 @@
+import type { MenuItemDto, OrderDto, OrdersResponse, OrderStatus, Station } from '@kitchenflow/shared';
+import { syncServerClock } from './server-clock';
+
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'https://kitchenflow-api.vercel.app').replace(/\/$/, '');
+
+/** Erro com a mensagem amigável que a API devolve (já em português). */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    });
+  } catch {
+    throw new ApiError('Sem conexão com o servidor. Verifique a internet.', 0);
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = Array.isArray(body?.message) ? body.message.join('\n') : body?.message;
+    throw new ApiError(msg ?? `Erro ${res.status}`, res.status);
+  }
+  if (body && typeof body.serverNow === 'string') syncServerClock(body.serverNow);
+  return body as T;
+}
+
+export const api = {
+  orders: (params: { status?: OrderStatus[]; station?: Station | null } = {}) => {
+    const q = new URLSearchParams();
+    if (params.status?.length) q.set('status', params.status.join(','));
+    if (params.station) q.set('station', params.station);
+    const qs = q.toString();
+    return request<OrdersResponse>(`/orders${qs ? `?${qs}` : ''}`);
+  },
+  menu: () => request<MenuItemDto[]>('/menu'),
+  createOrder: (body: {
+    tableNumber: number;
+    notes?: string;
+    items: { menuItemId: string; quantity: number; notes?: string }[];
+  }) => request<OrderDto>('/orders', { method: 'POST', body: JSON.stringify(body) }),
+  updateStatus: (id: string, status: OrderStatus) =>
+    request<OrderDto>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+};
