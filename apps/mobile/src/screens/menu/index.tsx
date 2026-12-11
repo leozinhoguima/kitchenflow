@@ -24,7 +24,7 @@ export function MenuScreen() {
   );
 
   return (
-    <Screen title="Cardápio" subtitle={menu ? `${menu.length} itens · estação e tempo-alvo de preparo` : ' '}>
+    <Screen title="Cardápio" subtitle={menu ? `${menu.length} itens por estação` : ' '}>
       <StationFilter value={station} onChange={setStation} />
       <ErrorBar message={error} />
       {loading ? (
@@ -50,12 +50,7 @@ export function MenuScreen() {
                 <Text className="text-base font-semibold text-stone-100">{item.name}</Text>
                 {item.description ? <Text className="text-sm text-stone-400">{item.description}</Text> : null}
               </View>
-              <View className="items-end">
-                <Text className="text-base font-bold text-stone-100">{formatPrice(item.priceCents)}</Text>
-                <View className="mt-1 rounded-md bg-stone-800 px-2 py-0.5">
-                  <Text className="text-xs font-semibold text-stone-300">⏱ {item.targetMinutes} min</Text>
-                </View>
-              </View>
+              <Text className="text-base font-bold text-stone-100">{formatPrice(item.priceCents)}</Text>
             </View>
           )}
         />

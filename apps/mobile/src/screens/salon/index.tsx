@@ -176,9 +176,7 @@ function MenuRow({
       <View className="flex-row items-center">
         <Pressable className="flex-1 pr-2" onPress={onPlus} accessibilityRole="button" accessibilityLabel={`Adicionar ${item.name}`}>
           <Text className="text-base font-semibold text-stone-100">{item.name}</Text>
-          <Text className="text-xs text-stone-400">
-            {formatPrice(item.priceCents)} · preparo {item.targetMinutes} min
-          </Text>
+          <Text className="text-xs text-stone-400">{formatPrice(item.priceCents)}</Text>
         </Pressable>
         {qty > 0 ? (
           <>
