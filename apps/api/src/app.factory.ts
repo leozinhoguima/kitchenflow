@@ -8,7 +8,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 export function configureApp(app: INestApplication): INestApplication {
 
   app.setGlobalPrefix('api');
-  // API pública da demo (sem login e sem cookies): por padrão aceita qualquer site.
+  // API pública da demo (sem login e sem cookies): por padrão aceita qualquer origem
+  // (inclui a versão web do app).
   // Para restringir, defina CORS_ORIGIN com a lista de endereços separados por vírgula.
   const corsOrigin = process.env.CORS_ORIGIN?.trim();
   app.enableCors({

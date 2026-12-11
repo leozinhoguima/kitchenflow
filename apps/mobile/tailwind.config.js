@@ -7,7 +7,7 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // Cores das situações do pedido (iguais às do site)
+        // Cores das situações do pedido (verde, amarelo e vermelho)
         ok: { DEFAULT: '#22c55e', soft: '#052e16' },
         warn: { DEFAULT: '#facc15', soft: '#3a2f05' },
         late: { DEFAULT: '#ef4444', soft: '#3b0a0a' },

@@ -13,11 +13,11 @@
     "postinstall": "npm run build -w @kitchenflow/shared",
     "build:shared": "npm run build -w @kitchenflow/shared",
     "dev:api": "npm run dev -w @kitchenflow/api",
-    "dev:web": "npm run dev -w @kitchenflow/web",
-    "build": "npm run build:shared && npm run build -w @kitchenflow/api && npm run build -w @kitchenflow/web",
+    "build": "npm run build:shared && npm run build -w @kitchenflow/api",
     "db:migrate": "npm run migration:run -w @kitchenflow/api",
     "db:up": "docker compose up -d db",
-    "dev:mobile": "npm run start -w @kitchenflow/mobile"
+    "dev:mobile": "npm run start -w @kitchenflow/mobile",
+    "test": "npm test -w @kitchenflow/api"
   },
   "devDependencies": {
     "react": "19.3.0",

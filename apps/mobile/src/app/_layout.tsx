@@ -19,6 +19,14 @@ export default function RootLayout() {
           <NativeTabs.Trigger.Label>Salão</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon sf={{ default: 'list.clipboard', selected: 'list.clipboard.fill' }} md="room_service" />
         </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="retirada">
+          <NativeTabs.Trigger.Label>Retirada</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon sf={{ default: 'bell', selected: 'bell.fill' }} md="notifications" />
+        </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="relatorios">
+          <NativeTabs.Trigger.Label>Relatórios</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon sf={{ default: 'chart.bar', selected: 'chart.bar.fill' }} md="bar_chart" />
+        </NativeTabs.Trigger>
         <NativeTabs.Trigger name="cardapio">
           <NativeTabs.Trigger.Label>Cardápio</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon sf={{ default: 'book', selected: 'book.fill' }} md="menu_book" />

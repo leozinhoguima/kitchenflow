@@ -4,7 +4,6 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
-COPY apps/web/package.json apps/web/
 COPY apps/mobile/package.json apps/mobile/
 RUN npm ci --ignore-scripts --workspace @kitchenflow/api --workspace @kitchenflow/shared --include-workspace-root
 COPY packages/shared packages/shared

@@ -1,30 +1,35 @@
 # KitchenFlow
 
-**Painel de cozinha (KDS) para restaurantes, no celular e no tablet.** Projeto de portfólio com dados fictícios.
+**App de painel de cozinha (KDS) para restaurantes, no celular e no tablet.** Projeto de portfólio com dados fictícios.
 
 Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada pedido mostra um cronômetro que fica
 **amarelo** perto do tempo-alvo e **vermelho** quando atrasa. A demonstração está sempre movimentada e não tem login.
 
-| Cozinha no tablet | Salão no celular |
+| Cozinha no tablet | Retirada no tablet |
 | --- | --- |
-| ![Cozinha no tablet: três colunas com pedidos e cronômetros coloridos](apps/web/public/screens/cozinha-tablet.png) | ![Salão no celular: escolha da mesa e itens do cardápio](apps/web/public/screens/salao-celular.png) |
+| ![Cozinha no tablet: três colunas com pedidos e cronômetros coloridos](docs/screens/cozinha-tablet.png) | ![Retirada no tablet: pedidos prontos com o número da mesa em destaque](docs/screens/retirada-tablet.png) |
 
-## Links
+| Salão no celular | Relatórios no celular |
+| --- | --- |
+| ![Salão no celular: escolha da mesa e itens do cardápio](docs/screens/salao-celular.png) | ![Relatórios no celular: indicadores e pedidos por hora](docs/screens/relatorios-celular.png) |
 
-- **App no celular (Expo Go):** instale o Expo Go e abra
-  `exp://u.expo.dev/a29de6d8-09e3-447c-9c74-f0bbaa0b9faf?channel-name=production&runtime-version=exposdk:58.0.0`
-  (o QR code está na página do projeto).
-- **API + Swagger:** https://kitchenflow-api.vercel.app/api/docs
-- **Site de apresentação** (`apps/web`): roda local com `npm run dev:web`; ver [Publicar](#publicar).
+## Experimente
+
+1. Instale o **Expo Go** (grátis) na [App Store](https://apps.apple.com/app/expo-go/id982107779) ou no
+   [Google Play](https://play.google.com/store/apps/details?id=host.exp.exponent).
+2. Abra este link no celular (ou gere um QR code com ele):
+   `exp://u.expo.dev/a29de6d8-09e3-447c-9c74-f0bbaa0b9faf?channel-name=production&runtime-version=exposdk:58.0.0`
+3. O app abre na Cozinha. Lance um pedido no Salão e veja ele chegar. No tablet, deite a tela.
+
+API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
 ## O que tem
 
 | Parte | Onde | O quê |
 | --- | --- | --- |
-| **App** | `apps/mobile` | Expo + Expo Router + NativeWind. Abas **Cozinha** (3 colunas no tablet, filtro por estação), **Salão** (lança pedidos por mesa, com observações) e **Cardápio**. |
-| **Site** | `apps/web` | Next.js + Tailwind. Página do projeto com QR code e o app rodando numa moldura de celular, **painel de retirada** estilo TV (`/retirada`) e **relatórios** (`/relatorios`). |
+| **App** | `apps/mobile` | Expo + Expo Router + NativeWind. Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação), **Salão** (lança pedidos por mesa, com observações), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, pratos mais pedidos e pedidos por hora) e **Cardápio**. |
 | **API** | `apps/api` | NestJS + TypeORM + PostgreSQL, documentada com Swagger. Roda como função na Vercel (região `gru1`, São Paulo). |
-| **Compartilhado** | `packages/shared` | Tipos, rótulos e as regras de tempo usadas pela API, pelo app e pelo site. |
+| **Compartilhado** | `packages/shared` | Tipos, rótulos e as regras de tempo usadas pela API e pelo app. |
 
 Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
 
@@ -52,7 +57,8 @@ A API é serverless: não existe processo ligado para "criar pedidos a cada minu
 4. **Sem duplicar.** A geração roda numa transação com `SELECT … FOR UPDATE` na linha de estado da demo; várias
    instâncias ao mesmo tempo nunca criam o mesmo pedido.
 
-As telas atualizam por **polling** (a cada 3–4 s), que pausa quando a tela não está visível. Os cronômetros usam a
+As telas atualizam por **polling** (a cada 3–4 s; relatórios a cada 15 s), que pausa quando a aba não está aberta
+ou o app vai para segundo plano. Cozinha e Retirada mantêm a tela acesa. Os cronômetros usam a
 hora do servidor (`serverNow`) para não depender do relógio do aparelho.
 
 ## Rodar local
@@ -61,11 +67,10 @@ Requisitos: Node 24 e Docker.
 
 ```bash
 npm install
-docker compose up -d --build      # banco (porta 5433), API (3001) e site (3000)
+docker compose up -d --build      # banco (porta 5433) e API (3001)
 ```
 
-- Site: http://localhost:3000 · API: http://localhost:3001/api/docs
-- As migrações rodam sozinhas quando o container da API sobe.
+- API: http://localhost:3001/api/docs. As migrações rodam sozinhas quando o container da API sobe.
 
 **App no celular** (com o Expo Go, na mesma rede Wi-Fi):
 
@@ -76,19 +81,17 @@ npm run dev:mobile                # mostra um QR code no terminal
 Por padrão o app usa a API publicada. Para usar a API do Docker, crie `apps/mobile/.env` com
 `EXPO_PUBLIC_API_URL=http://<IP-do-seu-computador>:3001`.
 
-**Sem Docker para a API/site:** `npm run db:up`, copie `.env.example` para `apps/api/.env`, rode
-`npm run db:migrate` e depois `npm run dev:api` e `npm run dev:web`.
+**API sem Docker:** `npm run db:up`, copie `.env.example` para `apps/api/.env`, rode `npm run db:migrate` e
+depois `npm run dev:api`.
 
-**Testes da API:** `npm test -w @kitchenflow/api` (regras de tempo, fluxo de status, gerador da demo).
+**Testes da API:** `npm test` (regras de tempo, fluxo de status, gerador da demo).
 
 ## Publicar
 
 | O quê | Como |
 | --- | --- |
-| **API** | Projeto Vercel com raiz `apps/api` e região `gru1`. Variável `DATABASE_URL` (string *pooled* do Neon). Migrações: `npm run migration:run:prod -w @kitchenflow/api` com `DATABASE_URL` apontando para a string *direta*. `CORS_ORIGIN` é opcional (sem ela a API aceita qualquer site — é pública, sem login e sem cookies). |
+| **API** | Projeto Vercel com raiz `apps/api` e região `gru1`. Variável `DATABASE_URL` (string *pooled* do Neon). Migrações: `npm run migration:run:prod -w @kitchenflow/api` com `DATABASE_URL` apontando para a string *direta*. `CORS_ORIGIN` é opcional (sem ela a API aceita qualquer origem — é pública, sem login e sem cookies). |
 | **App** | `cd apps/mobile && npx eas-cli update --channel production --environment production`. O Expo Go pega a versão nova pelo mesmo link/QR code. |
-| **Versão web do app (moldura no site)** | `npm run export:site -w @kitchenflow/mobile` gera `apps/web/public/app`. |
-| **Site** | Projeto Vercel com raiz `apps/web` e `NEXT_PUBLIC_API_URL=https://kitchenflow-api.vercel.app`. As páginas são estáticas (CDN); os dados ao vivo chegam depois, com o formato da tela já desenhado. |
 
 ## Decisões técnicas e lições
 
@@ -101,7 +104,8 @@ Por padrão o app usa a API publicada. Para usar a API do Docker, crie `apps/mob
   arquivos original. Pool pequeno (2 conexões) na Vercel.
 - **Expo Go em vez de build nativo:** o app só usa módulos que já vêm no Expo Go, então dá para publicar por
   EAS Update (`runtimeVersion: exposdk:58.0.0`) e qualquer pessoa abre pelo QR code, sem loja.
-- **Uma só versão do React** no monorepo (`overrides` na raiz), para o app e o site não carregarem cópias diferentes.
+- **Gráficos sem biblioteca:** os relatórios usam só `View`s (colunas e barras), com toque para ver o valor e a
+  opção "Ver como tabela" — nada de dependência nativa extra, então tudo continua rodando no Expo Go.
 - **Nunca uma tela de "acordando o servidor":** as telas mostram o esqueleto do conteúdo enquanto carregam, e o banco
   fica na mesma região da API, então a primeira chamada depois de um tempo parado leva cerca de 2 s.
 

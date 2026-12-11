@@ -1,4 +1,4 @@
-import type { MenuItemDto, OrderDto, OrdersResponse, OrderStatus, Station } from '@kitchenflow/shared';
+import type { MenuItemDto, OrderDto, OrdersResponse, OrderStatus, ReportsResponse, Station } from '@kitchenflow/shared';
 import { syncServerClock } from './server-clock';
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'https://kitchenflow-api.vercel.app').replace(/\/$/, '');
@@ -41,6 +41,7 @@ export const api = {
     return request<OrdersResponse>(`/orders${qs ? `?${qs}` : ''}`);
   },
   menu: () => request<MenuItemDto[]>('/menu'),
+  reports: () => request<ReportsResponse>('/reports'),
   createOrder: (body: {
     tableNumber: number;
     notes?: string;

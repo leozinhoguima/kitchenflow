@@ -44,8 +44,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "typecheck": "tsc --noEmit",
-    "export:site": "node scripts/export-site.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "private": true
 }
