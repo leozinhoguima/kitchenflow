@@ -5,7 +5,7 @@ import { ErrorBar } from '@/components/error-bar';
 import { Screen } from '@/components/screen';
 import { Skeleton } from '@/components/skeleton';
 import { StationFilter } from '@/components/station-filter';
-import { useLayout } from '@/hooks/use-layout';
+import { DESKTOP_LIST_MAX_WIDTH, useLayout } from '@/hooks/use-layout';
 import { useLiveData } from '@/hooks/use-live-data';
 import { api } from '@/lib/api';
 import { formatPrice } from '@/lib/format';
@@ -15,7 +15,7 @@ const POLL_MS = 15_000;
 const LIVE_POLL_MS = 60_000;
 
 export function MenuScreen() {
-  const { isWide } = useLayout();
+  const { isWide, isDesktop } = useLayout();
   const { data, error, loading, refresh } = useLiveData(api.menu, {
     events: [REALTIME_EVENTS.menuUpdated],
     pollMs: POLL_MS,
@@ -73,6 +73,7 @@ export function MenuScreen() {
           keyExtractor={(m) => m.id}
           stickySectionHeadersEnabled
           contentContainerClassName={`pb-6 ${isWide ? 'px-4' : ''}`}
+          contentContainerStyle={isDesktop ? { width: '100%', maxWidth: DESKTOP_LIST_MAX_WIDTH, alignSelf: 'center' } : undefined}
           renderSectionHeader={({ section }) => (
             <Text className="bg-stone-950 px-4 pb-1 pt-4 text-xs font-bold uppercase tracking-wider text-stone-400">
               {section.title}

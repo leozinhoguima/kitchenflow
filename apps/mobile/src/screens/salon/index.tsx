@@ -4,7 +4,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { ErrorBar } from '@/components/error-bar';
 import { Screen } from '@/components/screen';
 import { Skeleton } from '@/components/skeleton';
-import { useLayout } from '@/hooks/use-layout';
+import { DESKTOP_LIST_MAX_WIDTH, useLayout } from '@/hooks/use-layout';
 import { useLiveData } from '@/hooks/use-live-data';
 import { api } from '@/lib/api';
 import { formatPrice } from '@/lib/format';
@@ -20,7 +20,7 @@ interface CartLine {
 }
 
 export function SalonScreen() {
-  const { isWide } = useLayout();
+  const { isWide, isDesktop } = useLayout();
   const {
     data: menu,
     error,
@@ -109,7 +109,9 @@ export function SalonScreen() {
         <ErrorBar message={error} />
         <View className={`flex-1 ${isWide ? 'flex-row' : ''}`}>
           <View className="flex-1">
-            <TablePicker value={table} onChange={(t) => (setTable(t), setFeedback(null))} />
+            <View style={isDesktop ? { width: '100%', maxWidth: DESKTOP_LIST_MAX_WIDTH, alignSelf: 'center' } : undefined}>
+              <TablePicker value={table} onChange={(t) => (setTable(t), setFeedback(null))} wrap={isDesktop} />
+            </View>
             {loading ? (
               <View className="px-4">
                 {[0, 1, 2, 3, 4].map((i) => (
@@ -123,6 +125,7 @@ export function SalonScreen() {
                 stickySectionHeadersEnabled
                 keyboardShouldPersistTaps="handled"
                 contentContainerClassName="pb-4"
+                contentContainerStyle={isDesktop ? { width: '100%', maxWidth: DESKTOP_LIST_MAX_WIDTH, alignSelf: 'center' } : undefined}
                 renderSectionHeader={({ section }) => (
                   <Text className="bg-stone-950 px-4 pb-1 pt-3 text-xs font-bold uppercase tracking-wider text-stone-400">
                     {section.title}
@@ -147,25 +150,31 @@ export function SalonScreen() {
   );
 }
 
-function TablePicker({ value, onChange }: { value: number | null; onChange: (t: number) => void }) {
+/** No computador as mesas quebram em linhas: com mouse não dá para rolar uma fileira para o lado. */
+function TablePicker({ value, onChange, wrap }: { value: number | null; onChange: (t: number) => void; wrap?: boolean }) {
+  const buttons = TABLES.map((t) => (
+    <Pressable
+      key={t}
+      onPress={() => onChange(t)}
+      accessibilityRole="button"
+      accessibilityLabel={`Mesa ${t}`}
+      accessibilityState={{ selected: value === t }}
+      className={`mb-2 mr-2 h-11 w-11 items-center justify-center rounded-xl border active:opacity-70 ${
+        value === t ? 'border-brand bg-brand' : 'border-stone-700 bg-stone-900'
+      }`}>
+      <Text className={`text-base font-bold ${value === t ? 'text-stone-950' : 'text-stone-200'}`}>{t}</Text>
+    </Pressable>
+  ));
   return (
     <View>
       <Text className="px-4 pb-1 text-xs font-bold uppercase tracking-wider text-stone-400">Mesa</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} className="grow-0" contentContainerClassName="px-4 pb-2">
-        {TABLES.map((t) => (
-          <Pressable
-            key={t}
-            onPress={() => onChange(t)}
-            accessibilityRole="button"
-            accessibilityLabel={`Mesa ${t}`}
-            accessibilityState={{ selected: value === t }}
-            className={`mr-2 h-11 w-11 items-center justify-center rounded-xl border active:opacity-70 ${
-              value === t ? 'border-brand bg-brand' : 'border-stone-700 bg-stone-900'
-            }`}>
-            <Text className={`text-base font-bold ${value === t ? 'text-stone-950' : 'text-stone-200'}`}>{t}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      {wrap ? (
+        <View className="flex-row flex-wrap px-4">{buttons}</View>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="grow-0" contentContainerClassName="px-4">
+          {buttons}
+        </ScrollView>
+      )}
     </View>
   );
 }

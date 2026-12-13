@@ -3,6 +3,7 @@ import '../global.css';
 import { DarkTheme, ThemeProvider } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { StatusBar } from 'expo-status-bar';
+import { WebWelcome } from '@/components/web-welcome';
 
 const theme = { ...DarkTheme, colors: { ...DarkTheme.colors, background: '#0c0a09', card: '#1c1917', primary: '#f59e0b' } };
 
@@ -37,6 +38,7 @@ export default function RootLayout() {
           <NativeTabs.Trigger.Icon sf={{ default: 'book', selected: 'book.fill' }} md="menu_book" />
         </NativeTabs.Trigger>
       </NativeTabs>
+      <WebWelcome />
     </ThemeProvider>
   );
 }
