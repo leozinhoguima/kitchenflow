@@ -5,7 +5,7 @@
 Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada pedido mostra um cronômetro que fica
 **amarelo** perto do tempo-alvo e **vermelho** quando atrasa. A demonstração está sempre movimentada e não tem login.
 
-### [▶ Abrir o app no navegador](https://kitchenflow-app.vercel.app)
+### [▶ Abrir o app no navegador](https://kitchenflow-kds.vercel.app)
 
 Funciona direto no navegador do computador, sem instalar nada. No celular, use o QR code em [Experimente](#experimente).
 
@@ -21,7 +21,7 @@ Funciona direto no navegador do computador, sem instalar nada. No celular, use o
 
 ## Experimente
 
-**No computador:** abra https://kitchenflow-app.vercel.app e clique em **Abrir o app no navegador**.
+**No computador:** abra https://kitchenflow-kds.vercel.app e clique em **Abrir o app no navegador**.
 
 **No celular:**
 
@@ -148,7 +148,7 @@ o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
 | O quê | Como |
 | --- | --- |
 | **API** | Projeto Vercel com raiz `apps/api` e região `gru1`. Variável `DATABASE_URL` (string *pooled* do Neon). Migrações: `npm run migration:run:prod -w @kitchenflow/api` com `DATABASE_URL` apontando para a string *direta*. `CORS_ORIGIN` é opcional (sem ela a API aceita qualquer origem — é pública, sem login e sem cookies). |
-| **App web** | Projeto Vercel `kitchenflow-app` com raiz `apps/mobile`; o `apps/mobile/vercel.json` define o build (`expo export -p web`), a pasta `dist` e manda todo endereço para o `index.html`. Monta sozinho a cada junção na `main` que mude o app ou o `packages/shared`. |
+| **App web** | Projeto Vercel `kitchenflow-app` (endereço `kitchenflow-kds.vercel.app`) com raiz `apps/mobile`; o `apps/mobile/vercel.json` define o build (`expo export -p web`), a pasta `dist` e manda todo endereço para o `index.html`. Monta sozinho a cada junção na `main` que mude o app ou o `packages/shared`. |
 | **App** | `cd apps/mobile && npx eas-cli update --channel production --environment production`. O Expo Go pega a versão nova pelo mesmo link/QR code (às vezes só na segunda abertura). |
 
 - **Ordem com migration nova:** rode as migrações no Neon **antes** de juntar na `main`. A junção publica a API
