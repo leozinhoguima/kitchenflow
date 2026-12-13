@@ -1,15 +1,18 @@
-import { STATION_LABELS, STATIONS, type MenuItemDto, type OrderDto } from '@kitchenflow/shared';
+import { REALTIME_EVENTS, STATION_LABELS, STATIONS, type MenuItemDto, type OrderDto } from '@kitchenflow/shared';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, SectionList, Text, TextInput, View } from 'react-native';
 import { ErrorBar } from '@/components/error-bar';
 import { Screen } from '@/components/screen';
 import { Skeleton } from '@/components/skeleton';
 import { useLayout } from '@/hooks/use-layout';
-import { usePolling } from '@/hooks/use-polling';
+import { useLiveData } from '@/hooks/use-live-data';
 import { api } from '@/lib/api';
 import { formatPrice } from '@/lib/format';
 
 const TABLES = Array.from({ length: 30 }, (_, i) => i + 1);
+/** Sem tempo real, consulta o cardápio com frequência: outro aparelho pode marcar um item como esgotado. */
+const MENU_POLL_MS = 15_000;
+const MENU_LIVE_POLL_MS = 60_000;
 
 interface CartLine {
   quantity: number;
@@ -18,7 +21,12 @@ interface CartLine {
 
 export function SalonScreen() {
   const { isWide } = useLayout();
-  const { data: menu, error, loading } = usePolling(api.menu, 60_000);
+  const {
+    data: menu,
+    error,
+    loading,
+    refresh: refreshMenu,
+  } = useLiveData(api.menu, { events: [REALTIME_EVENTS.menuUpdated], pollMs: MENU_POLL_MS, livePollMs: MENU_LIVE_POLL_MS });
   const [table, setTable] = useState<number | null>(null);
   const [cart, setCart] = useState<Record<string, CartLine>>({});
   const [orderNotes, setOrderNotes] = useState('');
@@ -36,8 +44,11 @@ export function SalonScreen() {
   const lines = Object.entries(cart).filter(([, l]) => l.quantity > 0);
   const totalItems = lines.reduce((n, [, l]) => n + l.quantity, 0);
   const totalCents = lines.reduce((n, [id, l]) => n + (byId.get(id)?.priceCents ?? 0) * l.quantity, 0);
+  /** Itens do carrinho que esgotaram depois de adicionados: o envio fica bloqueado até tirar. */
+  const soldOutInCart = lines.filter(([id]) => byId.get(id)?.available === false).map(([id]) => byId.get(id)!.name);
 
   const setQty = (id: string, delta: number) => {
+    if (delta > 0 && byId.get(id)?.available === false) return; // esgotado: só dá para tirar
     setFeedback(null);
     setCart((c) => {
       const current = c[id] ?? { quantity: 0, notes: '' };
@@ -51,7 +62,7 @@ export function SalonScreen() {
   };
   const setNotes = (id: string, notes: string) => setCart((c) => ({ ...c, [id]: { ...c[id], notes } }));
 
-  const canSend = table !== null && lines.length > 0 && !sending;
+  const canSend = table !== null && lines.length > 0 && soldOutInCart.length === 0 && !sending;
   const send = async () => {
     if (!canSend) return;
     setSending(true);
@@ -68,6 +79,7 @@ export function SalonScreen() {
       setTable(null);
     } catch (e) {
       setFeedback({ kind: 'erro', text: e instanceof Error ? e.message : String(e) });
+      void refreshMenu(); // ex.: item esgotou neste meio-tempo: a lista passa a mostrar
     } finally {
       setSending(false);
     }
@@ -82,6 +94,7 @@ export function SalonScreen() {
       onOrderNotes={setOrderNotes}
       totalItems={totalItems}
       totalCents={totalCents}
+      soldOutInCart={soldOutInCart}
       canSend={canSend}
       sending={sending}
       onSend={send}
@@ -171,20 +184,33 @@ function MenuRow({
   onNotes: (n: string) => void;
 }) {
   const qty = line?.quantity ?? 0;
+  const soldOut = !item.available;
+  const border = soldOut && qty ? 'border-late bg-late-soft' : qty ? 'border-brand/60 bg-stone-900' : 'border-stone-800 bg-stone-900/60';
   return (
-    <View className={`mx-4 mb-2 rounded-xl border px-3 py-2.5 ${qty ? 'border-brand/60 bg-stone-900' : 'border-stone-800 bg-stone-900/60'}`}>
+    <View className={`mx-4 mb-2 rounded-xl border px-3 py-2.5 ${border}`}>
       <View className="flex-row items-center">
-        <Pressable className="flex-1 pr-2" onPress={onPlus} accessibilityRole="button" accessibilityLabel={`Adicionar ${item.name}`}>
-          <Text className="text-base font-semibold text-stone-100">{item.name}</Text>
+        <Pressable
+          className={`flex-1 pr-2 ${soldOut ? 'opacity-50' : ''}`}
+          onPress={onPlus}
+          disabled={soldOut}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: soldOut }}
+          accessibilityLabel={soldOut ? `${item.name}, esgotado` : `Adicionar ${item.name}`}>
+          <Text className={`text-base font-semibold text-stone-100 ${soldOut ? 'line-through' : ''}`}>{item.name}</Text>
           <Text className="text-xs text-stone-400">{formatPrice(item.priceCents)}</Text>
         </Pressable>
+        {soldOut ? (
+          <View className="mr-2 rounded-md bg-late-soft px-2 py-1">
+            <Text className="text-xs font-bold uppercase text-red-300">Esgotado</Text>
+          </View>
+        ) : null}
         {qty > 0 ? (
           <>
             <StepButton label="−" onPress={onMinus} a11y={`Remover um ${item.name}`} />
             <Text className="w-8 text-center text-lg font-bold text-stone-50">{qty}</Text>
           </>
         ) : null}
-        <StepButton label="+" onPress={onPlus} a11y={`Adicionar ${item.name}`} primary />
+        {soldOut ? null : <StepButton label="+" onPress={onPlus} a11y={`Adicionar ${item.name}`} primary />}
       </View>
       {qty > 0 ? (
         <TextInput
@@ -221,14 +247,22 @@ function OrderSummary(props: {
   onOrderNotes: (s: string) => void;
   totalItems: number;
   totalCents: number;
+  soldOutInCart: string[];
   canSend: boolean;
   sending: boolean;
   onSend: () => void;
   feedback: { kind: 'ok' | 'erro'; text: string } | null;
   compact: boolean;
 }) {
-  const { table, lines, byId, totalItems, totalCents, canSend, sending, feedback, compact } = props;
-  const hint = table === null ? 'Escolha a mesa' : lines.length === 0 ? 'Adicione itens do cardápio' : null;
+  const { table, lines, byId, totalItems, totalCents, soldOutInCart, canSend, sending, feedback, compact } = props;
+  const hint =
+    table === null
+      ? 'Escolha a mesa'
+      : lines.length === 0
+        ? 'Adicione itens do cardápio'
+        : soldOutInCart.length
+          ? 'Tire os itens esgotados'
+          : null;
 
   return (
     <View className={`bg-stone-900 px-4 pt-3 ${compact ? 'border-t border-stone-800 pb-3' : 'flex-1 pb-6'}`}>
@@ -237,6 +271,14 @@ function OrderSummary(props: {
           <Text className={`text-sm font-semibold ${feedback.kind === 'ok' ? 'text-green-300' : 'text-red-200'}`}>
             {feedback.kind === 'ok' ? '✓ ' : ''}
             {feedback.text}
+          </Text>
+        </View>
+      ) : null}
+
+      {soldOutInCart.length ? (
+        <View className="mb-3 rounded-lg bg-late-soft px-3 py-2">
+          <Text className="text-sm font-semibold text-red-200">
+            Esgotou enquanto você montava o pedido: {soldOutInCart.join(', ')}. Tire do pedido para enviar.
           </Text>
         </View>
       ) : null}
@@ -250,7 +292,7 @@ function OrderSummary(props: {
             ) : (
               lines.map(([id, l]) => (
                 <View key={id} className="mb-2">
-                  <Text className="text-base text-stone-100">
+                  <Text className={`text-base ${byId.get(id)?.available === false ? 'text-red-300 line-through' : 'text-stone-100'}`}>
                     <Text className="font-bold text-brand">{l.quantity}× </Text>
                     {byId.get(id)?.name}
                   </Text>

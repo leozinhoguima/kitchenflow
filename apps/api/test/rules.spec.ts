@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { computeTiming, elapsedSecondsFor, NEXT_STATUS } from '@kitchenflow/shared';
+import { canCancel, computeTiming, elapsedSecondsFor, findNewOrders, NEXT_STATUS } from '@kitchenflow/shared';
 import { MENU_SEED } from '../src/demo/menu-seed.js';
-import { dueArrivals, gapAfter, HISTORY_MS, MAX_GAP_MS, menuByKey, MIN_GAP_MS, planOrder } from '../src/demo/planner.js';
+import {
+  dueArrivals,
+  fitToMenu,
+  gapAfter,
+  HISTORY_MS,
+  MAX_GAP_MS,
+  menuByKey,
+  MIN_GAP_MS,
+  planOrder,
+  type MenuStockItem,
+  type PlannedOrder,
+} from '../src/demo/planner.js';
 import { Rng } from '../src/demo/rng.js';
 import { saoPauloDate } from '../src/demo/sao-paulo-date.js';
 
@@ -30,6 +41,23 @@ describe('fluxo de status', () => {
     expect(NEXT_STATUS.preparando).toBe('pronto');
     expect(NEXT_STATUS.pronto).toBe('entregue');
     expect(NEXT_STATUS.entregue).toBeNull();
+  });
+  it('pedido cancelado não avança mais', () => {
+    expect(NEXT_STATUS.cancelado).toBeNull();
+  });
+});
+
+describe('regras de cancelamento', () => {
+  it('só cancela pedidos novos ou em preparo', () => {
+    expect(canCancel('novo')).toBe(true);
+    expect(canCancel('preparando')).toBe(true);
+    expect(canCancel('pronto')).toBe(false);
+    expect(canCancel('entregue')).toBe(false);
+    expect(canCancel('cancelado')).toBe(false);
+  });
+  it('o cronômetro para no cancelamento', () => {
+    const order = { createdAt: '2026-12-11T15:00:00Z', readyAt: null, cancelledAt: '2026-12-11T15:02:00Z' };
+    expect(elapsedSecondsFor(order, new Date('2026-12-11T18:00:00Z'))).toBe(120);
   });
 });
 
@@ -140,5 +168,69 @@ describe('pedidos que "deveriam ter chegado"', () => {
   it('é determinístico: a mesma situação gera os mesmos horários', () => {
     const from = new Date(now.getTime() - 30 * 60_000);
     expect(dueArrivals(day, from, now)).toEqual(dueArrivals(day, from, now));
+  });
+});
+
+describe('pedidos da demo com itens esgotados', () => {
+  const plan: PlannedOrder = {
+    createdAt: new Date('2026-12-11T15:00:00Z'),
+    tableNumber: 4,
+    notes: null,
+    targetMinutes: 18,
+    autoStartAt: new Date('2026-12-11T15:01:00Z'),
+    autoReadyAt: new Date('2026-12-11T15:15:00Z'),
+    autoDeliverAt: new Date('2026-12-11T15:17:00Z'),
+    items: [
+      { menuKey: 'picanha', quantity: 1, notes: null },
+      { menuKey: 'batata', quantity: 2, notes: 'bem crocante' },
+    ],
+  };
+  const stock = (overrides: Record<string, boolean> = {}) =>
+    new Map<string, MenuStockItem>(
+      ['picanha', 'batata'].map((key) => [
+        key,
+        { id: `id-${key}`, station: menuByKey(key).station, targetMinutes: menuByKey(key).targetMinutes, available: overrides[key] ?? true },
+      ]),
+    );
+
+  it('com tudo disponível, mantém o pedido como planejado', () => {
+    const fitted = fitToMenu(plan, stock());
+    expect(fitted?.items.map((i) => i.menuKey)).toEqual(['picanha', 'batata']);
+    expect(fitted?.targetMinutes).toBe(18);
+  });
+  it('tira o item esgotado e recalcula o tempo-alvo com o que sobrou', () => {
+    const fitted = fitToMenu(plan, stock({ picanha: false }));
+    expect(fitted?.items.map((i) => i.menuKey)).toEqual(['batata']);
+    expect(fitted?.items[0]).toMatchObject({ quantity: 2, notes: 'bem crocante', menuItem: { id: 'id-batata' } });
+    expect(fitted?.targetMinutes).toBe(menuByKey('batata').targetMinutes);
+  });
+  it('não cria pedido se todos os itens estiverem esgotados', () => {
+    expect(fitToMenu(plan, stock({ picanha: false, batata: false }))).toBeNull();
+  });
+  it('ignora item que saiu do cardápio', () => {
+    const menu = stock();
+    menu.delete('batata');
+    expect(fitToMenu(plan, menu)?.items.map((i) => i.menuKey)).toEqual(['picanha']);
+  });
+});
+
+describe('aviso de pedido novo na cozinha', () => {
+  const o = (id: string, status: 'novo' | 'preparando' = 'novo') => ({ id, status });
+
+  it('na primeira carga da tela não avisa nada', () => {
+    expect(findNewOrders(null, [o('a'), o('b')])).toEqual([]);
+  });
+  it('avisa só os pedidos que não estavam na fila', () => {
+    expect(findNewOrders(new Set(['a']), [o('a'), o('b'), o('c')]).map((x) => x.id)).toEqual(['b', 'c']);
+  });
+  it('a mesma atualização recebida de novo não avisa duas vezes', () => {
+    const orders = [o('a'), o('b')];
+    const known = new Set(['a']);
+    expect(findNewOrders(known, orders)).toHaveLength(1);
+    for (const x of orders) known.add(x.id);
+    expect(findNewOrders(known, orders)).toEqual([]);
+  });
+  it('pedido que já está em preparo não é novidade', () => {
+    expect(findNewOrders(new Set(), [o('a', 'preparando')])).toEqual([]);
   });
 });

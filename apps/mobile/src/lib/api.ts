@@ -1,4 +1,4 @@
-import type { MenuItemDto, OrderDto, OrdersResponse, OrderStatus, ReportsResponse, Station } from '@kitchenflow/shared';
+import type { MenuItemDto, OrderDto, OrderHistoryResponse, OrdersResponse, OrderStatus, ReportsResponse, Station } from '@kitchenflow/shared';
 import { syncServerClock } from './server-clock';
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'https://kitchenflow-api.vercel.app').replace(/\/$/, '');
@@ -40,13 +40,18 @@ export const api = {
     const qs = q.toString();
     return request<OrdersResponse>(`/orders${qs ? `?${qs}` : ''}`);
   },
+  orderHistory: (id: string) => request<OrderHistoryResponse>(`/orders/${id}/history`),
   menu: () => request<MenuItemDto[]>('/menu'),
+  setAvailability: (id: string, available: boolean) =>
+    request<MenuItemDto>(`/menu/${id}/availability`, { method: 'PATCH', body: JSON.stringify({ available }) }),
   reports: () => request<ReportsResponse>('/reports'),
   createOrder: (body: {
     tableNumber: number;
     notes?: string;
     items: { menuItemId: string; quantity: number; notes?: string }[];
   }) => request<OrderDto>('/orders', { method: 'POST', body: JSON.stringify(body) }),
+  cancelOrder: (id: string, reason: string) =>
+    request<OrderDto>(`/orders/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   updateStatus: (id: string, status: OrderStatus) =>
     request<OrderDto>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 };

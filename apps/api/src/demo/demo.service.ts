@@ -1,11 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import type { OrderStatus } from '@kitchenflow/shared';
 import { DataSource, EntityManager } from 'typeorm';
 import { MenuItem } from '../database/entities/menu-item.entity.js';
+import { OrderEvent } from '../database/entities/order-event.entity.js';
 import { OrderItem } from '../database/entities/order-item.entity.js';
 import { Order } from '../database/entities/order.entity.js';
+import { withEventSql } from '../orders/order-events.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { MENU_SEED } from './menu-seed.js';
-import { dueArrivals, HISTORY_MS, planOrder } from './planner.js';
+import { dueArrivals, fitToMenu, HISTORY_MS, planOrder } from './planner.js';
 import { saoPauloDate } from './sao-paulo-date.js';
 
 /** Intervalo mínimo entre duas rodadas na mesma instância (o app consulta a cada poucos segundos). */
@@ -27,7 +31,11 @@ export class DemoService {
   private inflight: Promise<void> | null = null;
   private lastTickAt = 0;
 
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    /** Avisa os aparelhos conectados quando a demo cria ou avança pedidos. */
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
 
   /** Atualiza a demo até `now`. Chamadas seguidas na mesma instância são agrupadas. */
   tick(now: Date = new Date()): Promise<void> {
@@ -52,6 +60,7 @@ export class DemoService {
   }
 
   private async run(now: Date): Promise<void> {
+    let created = 0;
     const today = saoPauloDate(now);
 
     // Caminho rápido (sem trava): na maioria das chamadas não há nada para gerar.
@@ -78,7 +87,7 @@ export class DemoService {
         if (nextAt > now) return; // outra chamada já gerou tudo enquanto esperávamos a trava
 
         const { arrivals, nextAt: following } = dueArrivals(today, nextAt, now);
-        await this.insertPlanned(m, today, arrivals);
+        created = await this.insertPlanned(m, today, arrivals);
         await m.query(
           `UPDATE demo_state SET seed_date = $1, next_order_at = $2, last_generated_at = $3 WHERE id = 1`,
           [today, following, arrivals.at(-1) ?? null],
@@ -86,12 +95,14 @@ export class DemoService {
       });
     }
 
-    await this.autoAdvance(now);
+    const advanced = await this.autoAdvance(now);
+    // Depois do COMMIT: quem receber o aviso e consultar a API já encontra os pedidos.
+    this.realtime?.ordersChanged({ created, advanced });
   }
 
   /** Apaga os pedidos e recria o cardápio original. */
   private async reset(m: EntityManager): Promise<void> {
-    await m.query(`TRUNCATE order_items, orders, menu_items RESTART IDENTITY`);
+    await m.query(`TRUNCATE order_events, order_items, orders, menu_items RESTART IDENTITY`);
     await m.getRepository(MenuItem).insert(
       MENU_SEED.map((s) => ({
         key: s.key,
@@ -101,16 +112,23 @@ export class DemoService {
         targetMinutes: s.targetMinutes,
         priceCents: s.priceCents,
         active: true,
+        available: true,
       })),
     );
   }
 
-  private async insertPlanned(m: EntityManager, day: string, arrivals: Date[]): Promise<void> {
-    if (arrivals.length === 0) return;
-    const menu = await m.getRepository(MenuItem).find();
-    const byKey = new Map(menu.map((item) => [item.key, item]));
+  /** Cria os pedidos que chegaram. Devolve quantos foram criados. */
+  private async insertPlanned(m: EntityManager, day: string, arrivals: Date[]): Promise<number> {
+    if (arrivals.length === 0) return 0;
+    const menu = await m.getRepository(MenuItem).find({ where: { active: true } });
+    const byKey = new Map(menu.filter((item) => item.key).map((item) => [item.key!, item]));
 
-    const planned = arrivals.map((at) => planOrder(day, at));
+    // Itens esgotados ficam de fora; pedido que ficaria vazio não é criado.
+    const planned = arrivals.flatMap((at) => {
+      const plan = planOrder(day, at);
+      const fitted = fitToMenu(plan, byKey);
+      return fitted ? [{ ...plan, ...fitted }] : [];
+    });
     const orderRepo = m.getRepository(Order);
     const itemRepo = m.getRepository(OrderItem);
 
@@ -130,25 +148,30 @@ export class DemoService {
           autoDeliverAt: p.autoDeliverAt,
         })),
       );
-      const items = batch.flatMap((p, idx) => {
-        const orderId = result.identifiers[idx].id as string;
-        return p.items.flatMap((it) => {
-          const menuItem = byKey.get(it.menuKey);
-          if (!menuItem) return []; // item removido do cardápio: ignora
-          return [
-            {
-              orderId,
-              menuItemId: menuItem.id,
-              quantity: it.quantity,
-              notes: it.notes,
-              station: menuItem.station,
-              targetMinutes: menuItem.targetMinutes,
-            },
-          ];
-        });
-      });
-      if (items.length) await itemRepo.insert(items);
+      const orderIds = result.identifiers.map((r) => r.id as string);
+      await itemRepo.insert(
+        batch.flatMap((p, idx) =>
+          p.items.map((it) => ({
+            orderId: orderIds[idx],
+            menuItemId: it.menuItem.id,
+            quantity: it.quantity,
+            notes: it.notes,
+            station: it.menuItem.station,
+            targetMinutes: it.menuItem.targetMinutes,
+          })),
+        ),
+      );
+      await m.getRepository(OrderEvent).insert(
+        batch.map((p, idx) => ({
+          orderId: orderIds[idx],
+          fromStatus: null,
+          toStatus: 'novo' as const,
+          origin: 'demo' as const,
+          createdAt: p.createdAt,
+        })),
+      );
     }
+    return planned.length;
   }
 
   /**
@@ -156,25 +179,37 @@ export class DemoService {
    * Se alguém já mexeu no pedido, respeita: só avança a partir do status atual,
    * com um tempo mínimo depois da última mudança.
    */
-  private async autoAdvance(now: Date): Promise<void> {
-    await this.dataSource.query(
+  /** Devolve quantas mudanças de status foram feitas. */
+  private async autoAdvance(now: Date): Promise<number> {
+    // Cada passo muda o pedido e grava o histórico no mesmo comando (veja withEventSql).
+    const step = async (update: string, from: OrderStatus, to: OrderStatus): Promise<number> =>
+      ((await this.dataSource.query(withEventSql(update, from, to, 'demo'), [now])) as unknown[]).length;
+
+    const started = await step(
       `UPDATE orders SET status = 'preparando', started_at = auto_start_at
-        WHERE source = 'demo' AND status = 'novo' AND auto_start_at <= $1`,
-      [now],
+        WHERE source = 'demo' AND status = 'novo' AND auto_start_at <= $1
+        RETURNING id, started_at AS at`,
+      'novo',
+      'preparando',
     );
-    await this.dataSource.query(
+    const ready = await step(
       `UPDATE orders SET status = 'pronto',
               ready_at = GREATEST(auto_ready_at, started_at + interval '45 seconds')
         WHERE source = 'demo' AND status = 'preparando'
-          AND GREATEST(auto_ready_at, started_at + interval '45 seconds') <= $1`,
-      [now],
+          AND GREATEST(auto_ready_at, started_at + interval '45 seconds') <= $1
+        RETURNING id, ready_at AS at`,
+      'preparando',
+      'pronto',
     );
-    await this.dataSource.query(
+    const delivered = await step(
       `UPDATE orders SET status = 'entregue',
               delivered_at = GREATEST(auto_deliver_at, ready_at + interval '60 seconds')
         WHERE source = 'demo' AND status = 'pronto'
-          AND GREATEST(auto_deliver_at, ready_at + interval '60 seconds') <= $1`,
-      [now],
+          AND GREATEST(auto_deliver_at, ready_at + interval '60 seconds') <= $1
+        RETURNING id, delivered_at AS at`,
+      'pronto',
+      'entregue',
     );
+    return started + ready + delivered;
   }
 }

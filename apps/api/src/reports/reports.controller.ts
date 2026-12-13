@@ -10,6 +10,8 @@ const rate = (part: number, total: number) => (total ? Math.round((part / total)
 
 /**
  * Regras dos relatórios:
+ * - Pedidos cancelados não entram em nenhuma conta (total, prazos, pratos, pedidos por hora):
+ *   aparecem só no número de cancelados. Como só se cancela antes de ficar pronto, eles nunca têm ready_at.
  * - "Pronto" = pedido que chegou a ficar pronto (status pronto ou entregue).
  * - Atrasado = ficou pronto depois do tempo-alvo (entrada → pronto).
  * - Atrasos por estação: o atraso conta para a estação do item mais demorado do pedido
@@ -24,7 +26,8 @@ export class ReportsService {
 
     const [[totals], byStation, topItems, perHour, [demo]] = await Promise.all([
       this.db.query(`
-        SELECT count(*)::int AS orders,
+        SELECT count(*) FILTER (WHERE status <> 'cancelado')::int AS orders,
+               count(*) FILTER (WHERE status = 'cancelado')::int AS cancelled,
                count(*) FILTER (WHERE ready_at IS NOT NULL)::int AS finished,
                count(*) FILTER (WHERE ready_at IS NOT NULL AND ${finishedLate})::int AS late,
                count(*) FILTER (WHERE status IN ('novo','preparando','pronto'))::int AS active,
@@ -42,7 +45,9 @@ export class ReportsService {
          GROUP BY s.station`),
       this.db.query(`
         SELECT i.menu_item_id, m.name, m.station, sum(i.quantity)::int AS quantity
-          FROM order_items i JOIN menu_items m ON m.id = i.menu_item_id
+          FROM order_items i
+          JOIN orders o ON o.id = i.order_id AND o.status <> 'cancelado'
+          JOIN menu_items m ON m.id = i.menu_item_id
          GROUP BY i.menu_item_id, m.name, m.station
          ORDER BY quantity DESC, m.name
          LIMIT 10`),
@@ -50,6 +55,7 @@ export class ReportsService {
         `SELECT to_char(date_trunc('hour', created_at AT TIME ZONE $1), 'YYYY-MM-DD"T"HH24:00') AS hour,
                 count(*)::int AS orders
            FROM orders
+          WHERE status <> 'cancelado'
           GROUP BY 1
           ORDER BY 1`,
         [TIMEZONE],
@@ -69,6 +75,7 @@ export class ReportsService {
         finished: totals.finished,
         late: totals.late,
         active: totals.active,
+        cancelled: totals.cancelled,
         onTimeRate: rate(totals.finished - totals.late, totals.finished),
       },
       avgTotalMinutes: round1(totals.avg_total === null ? null : Number(totals.avg_total)),
@@ -99,6 +106,7 @@ export class ReportsController {
     summary: 'Relatórios do dia da demo',
     description:
       'Tempo médio de preparo, atrasos por estação, pratos mais pedidos e pedidos por hora (horário de São Paulo). ' +
+      'Pedidos cancelados ficam fora das contas e aparecem só em totals.cancelled. ' +
       'Atrasado = ficou pronto depois do tempo-alvo do pedido. Nos atrasos por estação, o pedido conta para a estação do item mais demorado.',
   })
   @ApiOkResponse({ description: 'Resumo dos relatórios' })
