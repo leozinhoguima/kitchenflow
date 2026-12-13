@@ -9,7 +9,7 @@ Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada p
 
 Funciona direto no navegador do computador, sem instalar nada. No celular, use o QR code em [Experimente](#experimente).
 
-![Um pedido lançado no Salão chega na Cozinha e começa a ser preparado](docs/kitchenflow-demo.gif)
+![Um pedido lançado no Salão chega na Cozinha e começa a ser preparado; no Cardápio, um item é desligado e fica bloqueado no Salão](docs/kitchenflow-demo.gif)
 
 | Cozinha no tablet | Retirada no tablet |
 | --- | --- |
