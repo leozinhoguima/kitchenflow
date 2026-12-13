@@ -35,8 +35,23 @@ Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
 
 ## Regras principais
 
-- **Fluxo do pedido:** novo → preparando → pronto → entregue. Só anda para frente; uma mudança fora de ordem
+- **Fluxo do pedido:** novo → preparando → pronto → entregue (ou cancelado, veja abaixo). Só anda para frente; uma mudança fora de ordem
   (ou dois aparelhos ao mesmo tempo) recebe `409` — o `UPDATE` é condicional ao status atual.
+- **Histórico do pedido:** cada etapa (criação e cada mudança de status) vira uma linha em `order_events`, com
+  status anterior, status novo, horário e origem (`app` ou `demo`). O evento é gravado na mesma transação
+  (ou no mesmo comando SQL, na cozinha virtual) que muda o pedido, então os dois nunca ficam diferentes.
+  Consulta: `GET /api/orders/:id/history`; no app, toque no cabeçalho do card na Cozinha.
+- **Cancelamento:** só pedidos `novo` ou `preparando` (depois de pronto, a comida já foi feita).
+  `POST /api/orders/:id/cancel` com `{ "reason": "..." }` — justificativa obrigatória, de 5 a 200 caracteres.
+  Pronto, entregue ou já cancelado recebe `409`. O motivo fica no pedido e no histórico; o banco recusa pedido
+  cancelado sem horário ou motivo. Cancelados saem da fila e das contas dos relatórios, que mostram quantos foram.
+  No app: botão **Cancelar** no card da Cozinha, com motivos rápidos.
+- **Disponibilidade do cardápio:** item esgotado continua no cardápio (`available: false`), mas não entra em
+  pedidos novos. `PATCH /api/menu/:id/availability` com `{ "available": false | true }`. Pedido com item esgotado
+  recebe `409` com os nomes dos itens; a conferência acontece na mesma transação que grava o pedido, com trava de
+  leitura nas linhas do cardápio. Pedidos que já estão na cozinha não mudam. A demonstração também não gera pedidos
+  com item esgotado, e o reset diário volta tudo para disponível. No app: botão **Disponível / Esgotado** na aba
+  Cardápio; no Salão o item esgotado fica riscado e, se esgotar com o pedido montado, o envio fica bloqueado com aviso.
 - **Tempo-alvo do pedido** = o maior tempo-alvo entre os itens. Verde até 80 %, amarelo de 80 % a 100 %, vermelho acima.
   O cronômetro para quando o pedido fica pronto.
 - **Relatórios:** um pedido atrasou se `pronto − entrada > alvo`. O atraso conta para a estação do item mais demorado.
@@ -57,9 +72,32 @@ A API é serverless: não existe processo ligado para "criar pedidos a cada minu
 4. **Sem duplicar.** A geração roda numa transação com `SELECT … FOR UPDATE` na linha de estado da demo; várias
    instâncias ao mesmo tempo nunca criam o mesmo pedido.
 
-As telas atualizam por **polling** (a cada 3–4 s; relatórios a cada 15 s), que pausa quando a aba não está aberta
-ou o app vai para segundo plano. Cozinha e Retirada mantêm a tela acesa. Os cronômetros usam a
-hora do servidor (`serverNow`) para não depender do relógio do aparelho.
+## Atualização em tempo real (Socket.IO, com polling de reserva)
+
+Quando a API roda como processo contínuo (Docker ou `npm run dev:api`), ela abre um servidor **Socket.IO** em
+`/socket.io` e avisa os aparelhos conectados a cada mudança:
+
+| Evento | Quando |
+| --- | --- |
+| `order.created` | pedido lançado pelo Salão |
+| `order.updated` | pedido avançou ou foi cancelado |
+| `orders.changed` | a demonstração criou ou avançou pedidos (um aviso por rodada) |
+| `menu.updated` | item ficou esgotado ou disponível |
+
+- **O aviso não traz os dados, só dispara uma nova consulta.** O que aparece na tela é sempre o estado da API, então
+  aviso repetido, fora de ordem ou perdido não deixa a tela errada. Avisos em sequência viram uma consulta só
+  (250 ms), e uma resposta antiga que chega depois de uma mais nova é descartada.
+- **Queda e volta da conexão:** o app tenta reconectar sozinho (de 1 s até 30 s entre tentativas). Enquanto isso,
+  volta a consultar a API no intervalo normal e mostra **Reconectando…**; ao reconectar, consulta na hora e
+  recupera o que perdeu. Em segundo plano a conexão é fechada e reaberta ao voltar.
+- **Cozinha:** aviso no topo da tela (e vibração no celular) quando chega pedido novo, com ou sem tempo real.
+- **Demo sem consultas:** com alguém conectado, a API faz a demo andar sozinha a cada 5 s.
+- **Na Vercel** a função serverless não mantém conexões abertas: o gateway não é registrado, a conexão falha e o app
+  segue só com **polling** (a cada 3–4 s; relatórios a cada 15 s; cardápio a cada 15 s), sem nenhum aviso na tela.
+  Com o selo **Ao vivo** o polling continua, bem espaçado (30–60 s), como rede de segurança.
+
+O polling pausa quando a aba não está aberta ou o app vai para segundo plano. Cozinha e Retirada mantêm a tela
+acesa. Os cronômetros usam a hora do servidor (`serverNow`) para não depender do relógio do aparelho.
 
 ## Rodar local
 
@@ -84,7 +122,9 @@ Por padrão o app usa a API publicada. Para usar a API do Docker, crie `apps/mob
 **API sem Docker:** `npm run db:up`, copie `.env.example` para `apps/api/.env`, rode `npm run db:migrate` e
 depois `npm run dev:api`.
 
-**Testes da API:** `npm test` (regras de tempo, fluxo de status, gerador da demo).
+**Testes da API:** `npm test`. Os testes unitários cobrem regras de tempo, fluxo de status e gerador da demo.
+Os de integração (`*.int.spec.ts`) rodam contra o Postgres do Docker (`npm run db:up`), num banco separado
+`kitchenflow_test` criado sozinho; sem o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
 
 ## Publicar
 
@@ -106,6 +146,9 @@ depois `npm run dev:api`.
   EAS Update (`runtimeVersion: exposdk:58.0.0`) e qualquer pessoa abre pelo QR code, sem loja.
 - **Gráficos sem biblioteca:** os relatórios usam só `View`s (colunas e barras), com toque para ver o valor e a
   opção "Ver como tabela" — nada de dependência nativa extra, então tudo continua rodando no Expo Go.
+- **Socket.IO opcional:** a Vercel não mantém WebSocket, então o tempo real funciona onde a API é um processo
+  contínuo e o app cai para o polling sozinho no resto. Os avisos só disparam consultas, o que mantém uma única
+  fonte de verdade (a API) nos dois modos.
 - **Nunca uma tela de "acordando o servidor":** as telas mostram o esqueleto do conteúdo enquanto carregam, e o banco
   fica na mesma região da API, então a primeira chamada depois de um tempo parado leva cerca de 2 s.
 

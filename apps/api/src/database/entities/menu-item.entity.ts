@@ -26,8 +26,13 @@ export class MenuItem {
   @Column({ name: 'price_cents', type: 'int' })
   priceCents: number;
 
+  /** Faz parte do cardápio (false = item retirado). */
   @Column({ type: 'boolean', default: true })
   active: boolean;
+
+  /** Disponível agora (false = esgotado). Diferente de `active`: o item continua aparecendo, só não pode ser pedido. */
+  @Column({ type: 'boolean', default: true })
+  available: boolean;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

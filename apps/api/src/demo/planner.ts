@@ -172,3 +172,31 @@ export function dueArrivals(day: string, from: Date, now: Date): { arrivals: Dat
   }
   return { arrivals, nextAt: t };
 }
+
+/** O que o planejador precisa saber de um item do cardápio no banco. */
+export interface MenuStockItem {
+  id: string;
+  station: MenuSeedItem['station'];
+  targetMinutes: number;
+  available: boolean;
+}
+
+export interface FittedItem extends PlannedItem {
+  menuItem: MenuStockItem;
+}
+
+/**
+ * Ajusta um pedido planejado ao cardápio de agora: tira os itens esgotados (ou que saíram do cardápio)
+ * e recalcula o tempo-alvo com o que sobrou. Devolve null se não sobrar nenhum item.
+ */
+export function fitToMenu(
+  planned: PlannedOrder,
+  menu: ReadonlyMap<string, MenuStockItem>,
+): { targetMinutes: number; items: FittedItem[] } | null {
+  const items = planned.items.flatMap((it) => {
+    const menuItem = menu.get(it.menuKey);
+    return menuItem?.available ? [{ ...it, menuItem }] : [];
+  });
+  if (items.length === 0) return null;
+  return { targetMinutes: Math.max(...items.map((it) => it.menuItem.targetMinutes)), items };
+}

@@ -1,40 +1,37 @@
-import { Controller, Get, Query, UseInterceptors } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { InjectRepository } from '@nestjs/typeorm';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseInterceptors } from '@nestjs/common';
+import { ApiBadRequestResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { STATIONS, type MenuItemDto, type Station } from '@kitchenflow/shared';
-import { Repository } from 'typeorm';
-import { MenuItem } from '../database/entities/menu-item.entity.js';
 import { DemoTickInterceptor } from '../demo/demo-tick.interceptor.js';
 import { ParseStationPipe } from '../orders/pipes.js';
-
-export function toMenuItemDto(m: MenuItem): MenuItemDto {
-  return {
-    id: m.id,
-    name: m.name,
-    description: m.description,
-    station: m.station,
-    targetMinutes: m.targetMinutes,
-    priceCents: m.priceCents,
-  };
-}
+import { UpdateAvailabilityDto } from './dto.js';
+import { MenuService } from './menu.service.js';
 
 @ApiTags('Cardápio')
 @Controller('menu')
 @UseInterceptors(DemoTickInterceptor)
 export class MenuController {
-  constructor(@InjectRepository(MenuItem) private readonly menu: Repository<MenuItem>) {}
+  constructor(private readonly menu: MenuService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Itens ativos do cardápio, com estação e tempo-alvo de preparo' })
+  @ApiOperation({
+    summary: 'Itens do cardápio, com estação, tempo-alvo de preparo e disponibilidade',
+    description: 'Itens esgotados também vêm na lista, com available = false (o app mostra, mas não deixa pedir).',
+  })
   @ApiQuery({ name: 'station', required: false, enum: STATIONS })
   @ApiOkResponse({ description: 'Lista de itens ordenada por estação e nome' })
-  async list(@Query('station', ParseStationPipe) station?: Station): Promise<MenuItemDto[]> {
-    const items = await this.menu.find({
-      where: { active: true, ...(station ? { station } : {}) },
-      order: { station: 'ASC', name: 'ASC' },
-    });
-    // Ordena pela ordem oficial das estações (chapa, fritura, saladas, bebidas, sobremesas).
-    items.sort((a, b) => STATIONS.indexOf(a.station) - STATIONS.indexOf(b.station) || a.name.localeCompare(b.name, 'pt-BR'));
-    return items.map(toMenuItemDto);
+  list(@Query('station', ParseStationPipe) station?: Station): Promise<MenuItemDto[]> {
+    return this.menu.list(station);
+  }
+
+  @Patch(':id/availability')
+  @ApiOperation({
+    summary: 'Marca o item como esgotado ou disponível',
+    description: 'Pedidos novos com item esgotado são recusados. Os pedidos que já estão na cozinha não mudam.',
+  })
+  @ApiOkResponse({ description: 'Item atualizado' })
+  @ApiBadRequestResponse({ description: 'available ausente ou diferente de true/false' })
+  @ApiNotFoundResponse({ description: 'Item não encontrado no cardápio' })
+  setAvailability(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAvailabilityDto): Promise<MenuItemDto> {
+    return this.menu.setAvailability(id, dto.available);
   }
 }

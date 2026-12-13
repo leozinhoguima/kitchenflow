@@ -42,6 +42,13 @@ export class Order {
   @Column({ name: 'delivered_at', type: 'timestamptz', nullable: true })
   deliveredAt: Date | null;
 
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
+  cancelledAt: Date | null;
+
+  /** Justificativa do cancelamento. */
+  @Column({ name: 'cancel_reason', type: 'varchar', length: 200, nullable: true })
+  cancelReason: string | null;
+
   /** Planejamento da "cozinha virtual" (só pedidos da demo): avança o pedido se ninguém avançar antes. */
   @Column({ name: 'auto_start_at', type: 'timestamptz', nullable: true })
   autoStartAt: Date | null;

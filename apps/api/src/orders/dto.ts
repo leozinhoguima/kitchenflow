@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ORDER_STATUSES, type OrderStatus } from '@kitchenflow/shared';
-import { Type } from 'class-transformer';
+import { CANCEL_REASON_MAX, CANCEL_REASON_MIN, ORDER_STATUSES, type OrderStatus } from '@kitchenflow/shared';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -12,8 +12,12 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
+
+/** Status que dá para alcançar avançando o pedido (cancelar tem rota própria, com justificativa). */
+const ADVANCE_STATUSES = ORDER_STATUSES.filter((s) => s !== 'cancelado');
 
 export class CreateOrderItemDto {
   @ApiProperty({ format: 'uuid', description: 'ID do item do cardápio' })
@@ -57,7 +61,24 @@ export class CreateOrderDto {
 }
 
 export class UpdateStatusDto {
-  @ApiProperty({ enum: ORDER_STATUSES, description: 'Novo status. O fluxo só anda para frente: novo → preparando → pronto → entregue' })
-  @IsIn(ORDER_STATUSES, { message: `O status deve ser um destes: ${ORDER_STATUSES.join(', ')}` })
+  @ApiProperty({
+    enum: ADVANCE_STATUSES,
+    description: 'Novo status. O fluxo só anda para frente: novo → preparando → pronto → entregue. Para cancelar, use POST /orders/:id/cancel.',
+  })
+  @IsIn(ADVANCE_STATUSES, { message: `O status deve ser um destes: ${ADVANCE_STATUSES.join(', ')}` })
   status: OrderStatus;
+}
+
+export class CancelOrderDto {
+  @ApiProperty({
+    minLength: CANCEL_REASON_MIN,
+    maxLength: CANCEL_REASON_MAX,
+    example: 'Cliente desistiu antes do preparo',
+    description: 'Justificativa do cancelamento (obrigatória). Espaços nas pontas são ignorados.',
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString({ message: 'A justificativa deve ser um texto' })
+  @MinLength(CANCEL_REASON_MIN, { message: `Explique o motivo do cancelamento (mínimo de ${CANCEL_REASON_MIN} caracteres)` })
+  @MaxLength(CANCEL_REASON_MAX, { message: `A justificativa pode ter no máximo ${CANCEL_REASON_MAX} caracteres` })
+  reason: string;
 }

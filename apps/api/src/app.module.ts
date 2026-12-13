@@ -6,8 +6,10 @@ import { Order } from './database/entities/order.entity.js';
 import { DemoModule } from './demo/demo.module.js';
 import { HealthController } from './health/health.controller.js';
 import { MenuController } from './menu/menu.controller.js';
+import { MenuService } from './menu/menu.service.js';
 import { OrdersController } from './orders/orders.controller.js';
 import { OrdersService } from './orders/orders.service.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
 import { ReportsController, ReportsService } from './reports/reports.controller.js';
 
 @Module({
@@ -22,8 +24,9 @@ import { ReportsController, ReportsService } from './reports/reports.controller.
     }),
     TypeOrmModule.forFeature([MenuItem, Order]),
     DemoModule,
+    RealtimeModule,
   ],
   controllers: [HealthController, MenuController, OrdersController, ReportsController],
-  providers: [OrdersService, ReportsService],
+  providers: [MenuService, OrdersService, ReportsService],
 })
 export class AppModule {}

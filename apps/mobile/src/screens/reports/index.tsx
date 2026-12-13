@@ -1,4 +1,4 @@
-import { STATION_LABELS } from '@kitchenflow/shared';
+import { REALTIME_EVENTS, STATION_LABELS } from '@kitchenflow/shared';
 import type { ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { BarList, ColumnChart } from '@/components/charts';
@@ -6,7 +6,7 @@ import { ErrorBar } from '@/components/error-bar';
 import { Screen } from '@/components/screen';
 import { Skeleton } from '@/components/skeleton';
 import { useLayout } from '@/hooks/use-layout';
-import { usePolling } from '@/hooks/use-polling';
+import { useLiveData } from '@/hooks/use-live-data';
 import { api } from '@/lib/api';
 import { formatClock } from '@/lib/format';
 
@@ -20,18 +20,22 @@ const STATUS = {
 
 export function ReportsScreen() {
   const { isWide } = useLayout();
-  const { data: r, error } = usePolling(api.reports, 15_000);
+  const { data: r, error, realtime } = useLiveData(api.reports, {
+    events: [REALTIME_EVENTS.orderCreated, REALTIME_EVENTS.orderUpdated, REALTIME_EVENTS.ordersChanged],
+    pollMs: 15_000,
+    livePollMs: 60_000,
+  });
 
   const onTimeStatus = r ? (r.totals.onTimeRate >= 85 ? 'bom' : r.totals.onTimeRate >= 70 ? 'atencao' : 'ruim') : undefined;
   const half = isWide ? 'w-1/2' : 'w-full';
 
   return (
-    <Screen title="Relatórios do dia" subtitle={r ? `Desde ${formatClock(r.since)} (Brasília) · atualiza a cada 15 s` : ' '}>
+    <Screen title="Relatórios do dia" subtitle={r ? `Desde ${formatClock(r.since)} (Brasília) · ${realtime === 'live' ? 'atualiza a cada pedido' : 'atualiza a cada 15 s'}` : ' '}>
       <ErrorBar message={error} />
       <ScrollView contentContainerClassName="px-2.5 pb-10">
         {/* Indicadores */}
         <View className="flex-row flex-wrap">
-          <Kpi wide={isWide} label="Pedidos" value={r ? String(r.totals.orders) : null} hint={r ? `${r.totals.active} na cozinha agora` : ''} />
+          <Kpi wide={isWide} label="Pedidos" value={r ? String(r.totals.orders) : null} hint={r ? `${r.totals.active} na cozinha agora${r.totals.cancelled ? ` · ${r.totals.cancelled} cancelado${r.totals.cancelled > 1 ? 's' : ''}` : ''}` : ''} />
           <Kpi
             wide={isWide}
             label="No prazo"

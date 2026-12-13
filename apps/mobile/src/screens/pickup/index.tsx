@@ -1,4 +1,4 @@
-import type { OrderDto } from '@kitchenflow/shared';
+import { REALTIME_EVENTS, type OrderDto } from '@kitchenflow/shared';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useCallback, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
@@ -7,10 +7,12 @@ import { Screen } from '@/components/screen';
 import { Skeleton } from '@/components/skeleton';
 import { useLayout } from '@/hooks/use-layout';
 import { useNow } from '@/hooks/use-now';
-import { usePolling } from '@/hooks/use-polling';
+import { useLiveData } from '@/hooks/use-live-data';
 import { api } from '@/lib/api';
 
 const POLL_MS = 3000;
+const LIVE_POLL_MS = 30_000;
+const ORDER_EVENTS = [REALTIME_EVENTS.orderCreated, REALTIME_EVENTS.orderUpdated, REALTIME_EVENTS.ordersChanged];
 /** Acima disso o prato "esfria" no balcão: o cartão chama atenção. */
 const WAIT_WARN_S = 4 * 60;
 const WAIT_LATE_S = 8 * 60;
@@ -31,7 +33,7 @@ export function PickupScreen() {
   const { isWide, width } = useLayout();
   const now = useNow();
   const [delivering, setDelivering] = useState<Record<string, true>>({});
-  const { data, error, refresh } = usePolling(() => api.orders(), POLL_MS);
+  const { data, error, refresh } = useLiveData(api.orders, { events: ORDER_EVENTS, pollMs: POLL_MS, livePollMs: LIVE_POLL_MS });
   const loading = data === null; // sem dados ainda: mostra o formato da tela, nunca "nenhum pedido"
 
   const orders = data?.orders ?? [];

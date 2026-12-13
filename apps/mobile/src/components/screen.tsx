@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DemoBanner } from './demo-banner';
+import { LiveBadge } from './live-badge';
 
 /** Moldura comum das telas: faixa de demonstração, título e conteúdo. */
 export function Screen({ title, subtitle, right, children }: { title: string; subtitle?: string; right?: ReactNode; children: ReactNode }) {
@@ -15,6 +16,7 @@ export function Screen({ title, subtitle, right, children }: { title: string; su
           {subtitle ? <Text className="text-sm text-stone-400">{subtitle}</Text> : null}
         </View>
         {right}
+        <LiveBadge />
       </View>
       <View className="flex-1">{children}</View>
     </SafeAreaView>
