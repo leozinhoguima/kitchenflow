@@ -19,6 +19,10 @@ Funciona direto no navegador do computador, sem instalar nada. No celular, use o
 | --- | --- |
 | ![Salão no celular: escolha da mesa e itens do cardápio](docs/screens/salao-celular.png) | ![Relatórios no celular: indicadores e pedidos por hora](docs/screens/relatorios-celular.png) |
 
+| Cardápio no celular | Gerenciar disponibilidade |
+| --- | --- |
+| ![Cardápio no celular: itens com descrição e preço, um deles esgotado](docs/screens/cardapio-celular.png) | ![Cardápio no modo Gerenciar: um interruptor por item, desligado no esgotado](docs/screens/cardapio-gerenciar-celular.png) |
+
 ## Experimente
 
 **No computador:** abra https://kitchenflow-kds.vercel.app e clique em **Abrir o app no navegador**.
