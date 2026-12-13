@@ -1,9 +1,15 @@
 # KitchenFlow
 
-**App de painel de cozinha (KDS) para restaurantes, no celular e no tablet.** Projeto de portfólio com dados fictícios.
+**App de painel de cozinha (KDS) para restaurantes, no celular, no tablet e no navegador.** Projeto de portfólio com dados fictícios.
 
 Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada pedido mostra um cronômetro que fica
 **amarelo** perto do tempo-alvo e **vermelho** quando atrasa. A demonstração está sempre movimentada e não tem login.
+
+### [▶ Abrir o app no navegador](https://kitchenflow-app.vercel.app)
+
+Funciona direto no navegador do computador, sem instalar nada. No celular, use o QR code em [Experimente](#experimente).
+
+![Um pedido lançado no Salão chega na Cozinha e começa a ser preparado](docs/kitchenflow-demo.gif)
 
 | Cozinha no tablet | Retirada no tablet |
 | --- | --- |
@@ -15,10 +21,16 @@ Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada p
 
 ## Experimente
 
+**No computador:** abra https://kitchenflow-app.vercel.app e clique em **Abrir o app no navegador**.
+
+**No celular:**
+
+<img src="docs/expo-go-qr.png" alt="QR code para abrir o KitchenFlow no Expo Go" width="180" align="right">
+
 1. Instale o **Expo Go** (grátis) na [App Store](https://apps.apple.com/app/expo-go/id982107779) ou no
    [Google Play](https://play.google.com/store/apps/details?id=host.exp.exponent).
-2. Abra este link no celular (ou gere um QR code com ele):
-   `exp://u.expo.dev/a29de6d8-09e3-447c-9c74-f0bbaa0b9faf?channel-name=production&runtime-version=exposdk:58.0.0`
+2. Leia o QR code ao lado (no iPhone, com a câmera; no Android, com "Scan QR code" no Expo Go) ou abra este link no
+   celular: `exp://u.expo.dev/a29de6d8-09e3-447c-9c74-f0bbaa0b9faf?channel-name=production&runtime-version=exposdk:58.0.0`
 3. O app abre na Cozinha. Lance um pedido no Salão e veja ele chegar (com aviso no topo e vibração). No tablet, deite a tela.
 4. Na Cozinha, toque no cabeçalho de um card para ver o **histórico** do pedido, ou use **Cancelar** (com justificativa).
    Na aba Cardápio, marque um item como **Esgotado** e veja ele bloqueado no Salão.
@@ -29,7 +41,7 @@ API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
 | Parte | Onde | O quê |
 | --- | --- | --- |
-| **App** | `apps/mobile` | Expo + Expo Router + NativeWind. Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (lança pedidos por mesa, com observações; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos e pedidos por hora) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
+| **App** | `apps/mobile` | Expo + Expo Router + NativeWind, no celular, no tablet e no navegador (Expo web). Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (lança pedidos por mesa, com observações; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos e pedidos por hora) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
 | **API** | `apps/api` | NestJS + TypeORM + PostgreSQL, documentada com Swagger. Socket.IO para tempo real quando roda como processo contínuo. Roda como função na Vercel (região `gru1`, São Paulo). |
 | **Compartilhado** | `packages/shared` | Tipos, rótulos e as regras de tempo usadas pela API e pelo app. |
 
@@ -136,6 +148,7 @@ o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
 | O quê | Como |
 | --- | --- |
 | **API** | Projeto Vercel com raiz `apps/api` e região `gru1`. Variável `DATABASE_URL` (string *pooled* do Neon). Migrações: `npm run migration:run:prod -w @kitchenflow/api` com `DATABASE_URL` apontando para a string *direta*. `CORS_ORIGIN` é opcional (sem ela a API aceita qualquer origem — é pública, sem login e sem cookies). |
+| **App web** | Projeto Vercel `kitchenflow-app` com raiz `apps/mobile`; o `apps/mobile/vercel.json` define o build (`expo export -p web`), a pasta `dist` e manda todo endereço para o `index.html`. Monta sozinho a cada junção na `main` que mude o app ou o `packages/shared`. |
 | **App** | `cd apps/mobile && npx eas-cli update --channel production --environment production`. O Expo Go pega a versão nova pelo mesmo link/QR code (às vezes só na segunda abertura). |
 
 - **Ordem com migration nova:** rode as migrações no Neon **antes** de juntar na `main`. A junção publica a API
@@ -170,6 +183,10 @@ o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
 - **Histórico, cancelamento e disponibilidade no banco:** o evento do histórico é gravado no mesmo comando ou
   transação que muda o pedido; `CHECK`s no Postgres recusam pedido cancelado sem motivo; a conferência de item
   esgotado trava as linhas do cardápio (`FOR SHARE`) durante a criação do pedido.
+- **Versão web para o currículo:** o mesmo código do app vira site com `expo export -p web`. No endereço principal
+  aparece primeiro uma apresentação (`components/web-welcome.tsx`) com o botão **Abrir o app no navegador** e o QR code
+  do Expo Go; links diretos para uma aba (ex.: `/salao`) entram direto. No computador, o Cardápio e o Salão limitam a
+  largura das listas e as mesas quebram em linhas, porque com mouse não dá para rolar uma fileira para o lado.
 - **Nunca uma tela de "acordando o servidor":** as telas mostram o esqueleto do conteúdo enquanto carregam, e o banco
   fica na mesma região da API, então a primeira chamada depois de um tempo parado leva cerca de 2 s.
 
