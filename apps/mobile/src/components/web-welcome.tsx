@@ -17,7 +17,7 @@ const FEATURES = [
   ['Salão', 'O garçom escolhe a mesa, monta o pedido com observações e envia direto para a cozinha.'],
   ['Retirada', 'Painel do balcão com os pedidos prontos em letras grandes e o tempo de espera.'],
   ['Relatórios', 'Tempo médio, % no prazo, atrasos por estação, cancelados e pratos mais pedidos.'],
-  ['Cardápio', 'Item esgotado com um toque: o Salão bloqueia na hora, e a API recusa o pedido.'],
+  ['Cardápio', 'Em Gerenciar, desligue o que acabou: o Salão bloqueia na hora, e a API recusa o pedido.'],
   ['Histórico e cancelamento', 'Cada etapa do pedido fica registrada; cancelar exige justificativa.'],
 ] as const;
 

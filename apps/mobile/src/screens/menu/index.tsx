@@ -1,6 +1,6 @@
 import { REALTIME_EVENTS, STATION_LABELS, STATIONS, type MenuItemDto, type Station } from '@kitchenflow/shared';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, SectionList, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, SectionList, Switch, Text, View } from 'react-native';
 import { ErrorBar } from '@/components/error-bar';
 import { Screen } from '@/components/screen';
 import { Skeleton } from '@/components/skeleton';
@@ -22,6 +22,8 @@ export function MenuScreen() {
     livePollMs: LIVE_POLL_MS,
   });
   const [station, setStation] = useState<Station | null>(null);
+  /** Modo de gerenciar: mostra os interruptores de disponibilidade. Fora dele, a lista é só para consulta. */
+  const [managing, setManaging] = useState(false);
   /** Mudanças feitas aqui que ainda não voltaram da API (o botão responde na hora). */
   const [pending, setPending] = useState<Record<string, boolean>>({});
 
@@ -58,7 +60,26 @@ export function MenuScreen() {
   return (
     <Screen
       title="Cardápio"
-      subtitle={data ? `${menu.length} itens${soldOut ? ` · ${soldOut} esgotado${soldOut > 1 ? 's' : ''}` : ''} · toque para marcar como esgotado` : ' '}>
+      subtitle={
+        !data
+          ? ' '
+          : managing
+            ? 'Desligue o que acabou'
+            : `${menu.length} itens${soldOut ? ` · ${soldOut} esgotado${soldOut > 1 ? 's' : ''}` : ''}`
+      }
+      right={
+        <Pressable
+          onPress={() => setManaging((m) => !m)}
+          accessibilityRole="button"
+          accessibilityLabel={managing ? 'Concluir' : 'Gerenciar disponibilidade'}
+          className={`mr-2 rounded-full border px-4 py-2 active:opacity-70 ${
+            managing ? 'border-brand bg-brand' : 'border-stone-700 bg-stone-900'
+          }`}>
+          <Text className={`text-sm font-bold ${managing ? 'text-stone-950' : 'text-stone-200'}`}>
+            {managing ? 'Concluir' : 'Gerenciar'}
+          </Text>
+        </Pressable>
+      }>
       <StationFilter value={station} onChange={setStation} />
       <ErrorBar message={error} />
       {loading ? (
@@ -79,14 +100,24 @@ export function MenuScreen() {
               {section.title}
             </Text>
           )}
-          renderItem={({ item }) => <MenuItemRow item={item} busy={item.id in pending} onToggle={toggle} />}
+          renderItem={({ item }) => <MenuItemRow item={item} managing={managing} busy={item.id in pending} onToggle={toggle} />}
         />
       )}
     </Screen>
   );
 }
 
-function MenuItemRow({ item, busy, onToggle }: { item: MenuItemDto; busy: boolean; onToggle: (item: MenuItemDto) => void }) {
+function MenuItemRow({
+  item,
+  managing,
+  busy,
+  onToggle,
+}: {
+  item: MenuItemDto;
+  managing: boolean;
+  busy: boolean;
+  onToggle: (item: MenuItemDto) => void;
+}) {
   return (
     <View
       className={`mx-4 mb-2 flex-row items-center rounded-xl border px-4 py-3 ${
@@ -97,24 +128,28 @@ function MenuItemRow({ item, busy, onToggle }: { item: MenuItemDto; busy: boolea
         {item.description ? <Text className="text-sm text-stone-400">{item.description}</Text> : null}
         <Text className="mt-0.5 text-sm font-bold text-stone-300">{formatPrice(item.priceCents)}</Text>
       </View>
-      <Pressable
-        onPress={() => onToggle(item)}
-        disabled={busy}
-        accessibilityRole="switch"
-        accessibilityState={{ checked: item.available, busy }}
-        accessibilityLabel={`${item.name}: ${item.available ? 'disponível' : 'esgotado'}`}
-        accessibilityHint={item.available ? 'Marca como esgotado' : 'Marca como disponível de novo'}
-        className={`h-10 w-28 items-center justify-center rounded-full border active:opacity-70 ${
-          item.available ? 'border-ok/50 bg-ok-soft' : 'border-late bg-late-soft'
-        }`}>
-        {busy ? (
-          <ActivityIndicator size="small" color="#a8a29e" />
-        ) : (
-          <Text className={`text-sm font-bold ${item.available ? 'text-green-300' : 'text-red-300'}`}>
-            {item.available ? 'Disponível' : 'Esgotado'}
-          </Text>
-        )}
-      </Pressable>
+      {managing ? (
+        <View className="h-10 w-14 items-center justify-center">
+          {busy ? (
+            <ActivityIndicator size="small" color="#a8a29e" />
+          ) : (
+            <Switch
+              value={item.available}
+              onValueChange={() => onToggle(item)}
+              trackColor={{ false: '#44403c', true: '#16a34a' }}
+              thumbColor="#fafaf9"
+              // Só existe na versão web (sem isso a bolinha ligada fica verde-azulada); os tipos do RN não conhecem.
+              {...{ activeThumbColor: '#fafaf9' }}
+              accessibilityLabel={`${item.name}: ${item.available ? 'disponível' : 'esgotado'}`}
+              accessibilityHint={item.available ? 'Desliga para marcar como esgotado' : 'Liga para marcar como disponível de novo'}
+            />
+          )}
+        </View>
+      ) : !item.available ? (
+        <View className="rounded-full border border-late/50 bg-late-soft px-2.5 py-1">
+          <Text className="text-xs font-bold uppercase text-red-300">Esgotado</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
