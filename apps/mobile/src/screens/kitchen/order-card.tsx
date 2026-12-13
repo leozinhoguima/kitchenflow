@@ -10,7 +10,7 @@ import {
   type Station,
   type Timing,
 } from '@kitchenflow/shared';
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { formatClock, formatTimer } from '@/lib/format';
 
@@ -27,6 +27,9 @@ const ACTION_LABEL: Record<OrderStatus, string> = {
   entregue: '',
   cancelado: '',
 };
+
+/** Abaixo desta largura (coluna de tablet em pé, ~250 px) o card empilha cabeçalho e botões. */
+const NARROW_CARD = 320;
 
 const ACTION_STYLE: Record<OrderStatus, string> = {
   novo: 'bg-sky-600',
@@ -55,16 +58,20 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
   const style = TIMING_STYLE[timing];
   const next = NEXT_STATUS[order.status];
   const isLate = timing === 'atrasado';
+  const [narrow, setNarrow] = useState(false);
+  const cancellable = canCancel(order.status);
 
   return (
-    <View className={`mb-3 rounded-2xl border-2 bg-stone-900 ${style.border}`}>
+    <View
+      className={`mb-3 rounded-2xl border-2 bg-stone-900 ${style.border}`}
+      onLayout={(e) => setNarrow(e.nativeEvent.layout.width < NARROW_CARD)}>
       {/* Cabeçalho: número, mesa e cronômetro */}
       <Pressable
         onPress={() => onOpenHistory(order)}
         accessibilityRole="button"
         accessibilityHint="Abre o histórico do pedido"
-        className="flex-row items-center justify-between px-4 pt-3 active:opacity-70">
-        <View className="mr-3 flex-1">
+        className={`px-4 pt-3 active:opacity-70 ${narrow ? '' : 'flex-row items-center justify-between'}`}>
+        <View className={narrow ? '' : 'mr-3 flex-1'}>
           <View className="flex-row flex-wrap items-center">
             <Text className="mr-2 text-lg font-bold text-stone-50">Mesa {order.tableNumber}</Text>
             {order.source === 'salao' ? (
@@ -77,7 +84,8 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
             #{order.number} · entrou {formatClock(order.createdAt)} · <Text className="text-sky-300">histórico ›</Text>
           </Text>
         </View>
-        <View className={`items-end rounded-xl px-3 py-1.5 ${style.badge}`} accessibilityLabel={`${TIMING_LABELS[timing]}, ${formatTimer(elapsed)}`}>
+        <View
+          className={`rounded-xl px-3 py-1.5 ${style.badge} ${narrow ? 'mt-2 flex-row items-center justify-between' : 'items-end'}`} accessibilityLabel={`${TIMING_LABELS[timing]}, ${formatTimer(elapsed)}`}>
           <Text className={`font-mono text-xl font-bold ${style.text}`} style={{ fontVariant: ['tabular-nums'] }}>
             {formatTimer(elapsed)}
           </Text>
@@ -112,8 +120,8 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
 
       {/* Ação */}
       {next ? (
-        <View className="m-3 mt-3 flex-row">
-          {canCancel(order.status) ? (
+        <View className={`m-3 mt-3 ${narrow ? '' : 'flex-row'}`}>
+          {cancellable && !narrow ? (
             <Pressable
               disabled={busy}
               onPress={() => onCancel(order)}
@@ -127,7 +135,7 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
             disabled={busy}
             onPress={() => onAdvance(order, next)}
             accessibilityRole="button"
-            className={`h-12 flex-1 items-center justify-center rounded-xl active:opacity-80 ${ACTION_STYLE[order.status]} ${busy ? 'opacity-60' : ''}`}>
+            className={`h-12 items-center justify-center rounded-xl active:opacity-80 ${narrow ? '' : 'flex-1'} ${ACTION_STYLE[order.status]} ${busy ? 'opacity-60' : ''}`}>
             {busy ? (
               <ActivityIndicator color="#0c0a09" />
             ) : (
@@ -136,6 +144,16 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
               </Text>
             )}
           </Pressable>
+          {cancellable && narrow ? (
+            <Pressable
+              disabled={busy}
+              onPress={() => onCancel(order)}
+              accessibilityRole="button"
+              accessibilityLabel={`Cancelar pedido da mesa ${order.tableNumber}`}
+              className={`mt-2 h-10 items-center justify-center rounded-xl border border-stone-700 active:opacity-70 ${busy ? 'opacity-60' : ''}`}>
+              <Text className="text-sm font-semibold text-stone-300">Cancelar pedido</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       {isLate && order.status !== 'pronto' ? (

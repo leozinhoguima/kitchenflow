@@ -107,7 +107,7 @@ function Kpi({ label, value, hint, status, wide }: { label: string; value: strin
   const s = status ? STATUS[status] : null;
   return (
     <View className={`${wide ? 'w-1/4' : 'w-1/2'} p-1.5`}>
-      <View className="rounded-2xl border border-stone-800 bg-stone-900 p-4">
+      <View className="flex-1 rounded-2xl border border-stone-800 bg-stone-900 p-4">
         <View className="flex-row items-center justify-between">
           <Text className="flex-1 text-sm text-stone-400" numberOfLines={1}>
             {label}
@@ -121,7 +121,7 @@ function Kpi({ label, value, hint, status, wide }: { label: string; value: strin
           ) : null}
         </View>
         {value === null ? <Skeleton className="mt-2 h-8 w-20" /> : <Text className="mt-1 text-2xl font-bold tabular-nums text-stone-50">{value}</Text>}
-        <Text className="mt-1 text-xs text-stone-500" numberOfLines={1}>
+        <Text className="mt-1 text-xs text-stone-500" numberOfLines={2}>
           {hint}
         </Text>
       </View>
