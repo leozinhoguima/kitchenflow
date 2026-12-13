@@ -33,7 +33,7 @@ Funciona direto no navegador do computador, sem instalar nada. No celular, use o
    celular: `exp://u.expo.dev/a29de6d8-09e3-447c-9c74-f0bbaa0b9faf?channel-name=production&runtime-version=exposdk:58.0.0`
 3. O app abre na Cozinha. Lance um pedido no Salão e veja ele chegar (com aviso no topo e vibração). No tablet, deite a tela.
 4. Na Cozinha, toque no cabeçalho de um card para ver o **histórico** do pedido, ou use **Cancelar** (com justificativa).
-   Na aba Cardápio, marque um item como **Esgotado** e veja ele bloqueado no Salão.
+   Na aba Cardápio, toque em **Gerenciar**, desligue um item e veja ele bloqueado no Salão.
 
 API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
@@ -64,8 +64,8 @@ Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
   pedidos novos. `PATCH /api/menu/:id/availability` com `{ "available": false | true }`. Pedido com item esgotado
   recebe `409` com os nomes dos itens; a conferência acontece na mesma transação que grava o pedido, com trava de
   leitura nas linhas do cardápio. Pedidos que já estão na cozinha não mudam. A demonstração também não gera pedidos
-  com item esgotado, e o reset diário volta tudo para disponível. No app: botão **Disponível / Esgotado** na aba
-  Cardápio; no Salão o item esgotado fica riscado e, se esgotar com o pedido montado, o envio fica bloqueado com aviso.
+  com item esgotado, e o reset diário volta tudo para disponível. No app: na aba Cardápio, o botão **Gerenciar**
+  mostra um interruptor por item (desligado = esgotado); no Salão o item esgotado fica riscado e, se esgotar com o pedido montado, o envio fica bloqueado com aviso.
 - **Tempo-alvo do pedido** = o maior tempo-alvo entre os itens. Verde até 80 %, amarelo de 80 % a 100 %, vermelho acima.
   O cronômetro para quando o pedido fica pronto.
 - **Relatórios:** um pedido atrasou se `pronto − entrada > alvo`. O atraso conta para a estação do item mais demorado.
