@@ -19,7 +19,9 @@ Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada p
    [Google Play](https://play.google.com/store/apps/details?id=host.exp.exponent).
 2. Abra este link no celular (ou gere um QR code com ele):
    `exp://u.expo.dev/a29de6d8-09e3-447c-9c74-f0bbaa0b9faf?channel-name=production&runtime-version=exposdk:58.0.0`
-3. O app abre na Cozinha. Lance um pedido no Salão e veja ele chegar. No tablet, deite a tela.
+3. O app abre na Cozinha. Lance um pedido no Salão e veja ele chegar (com aviso no topo e vibração). No tablet, deite a tela.
+4. Na Cozinha, toque no cabeçalho de um card para ver o **histórico** do pedido, ou use **Cancelar** (com justificativa).
+   Na aba Cardápio, marque um item como **Esgotado** e veja ele bloqueado no Salão.
 
 API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
@@ -27,8 +29,8 @@ API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
 | Parte | Onde | O quê |
 | --- | --- | --- |
-| **App** | `apps/mobile` | Expo + Expo Router + NativeWind. Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação), **Salão** (lança pedidos por mesa, com observações), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, pratos mais pedidos e pedidos por hora) e **Cardápio**. |
-| **API** | `apps/api` | NestJS + TypeORM + PostgreSQL, documentada com Swagger. Roda como função na Vercel (região `gru1`, São Paulo). |
+| **App** | `apps/mobile` | Expo + Expo Router + NativeWind. Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (lança pedidos por mesa, com observações; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos e pedidos por hora) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
+| **API** | `apps/api` | NestJS + TypeORM + PostgreSQL, documentada com Swagger. Socket.IO para tempo real quando roda como processo contínuo. Roda como função na Vercel (região `gru1`, São Paulo). |
 | **Compartilhado** | `packages/shared` | Tipos, rótulos e as regras de tempo usadas pela API e pelo app. |
 
 Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
@@ -122,16 +124,28 @@ Por padrão o app usa a API publicada. Para usar a API do Docker, crie `apps/mob
 **API sem Docker:** `npm run db:up`, copie `.env.example` para `apps/api/.env`, rode `npm run db:migrate` e
 depois `npm run dev:api`.
 
-**Testes da API:** `npm test`. Os testes unitários cobrem regras de tempo, fluxo de status e gerador da demo.
-Os de integração (`*.int.spec.ts`) rodam contra o Postgres do Docker (`npm run db:up`), num banco separado
-`kitchenflow_test` criado sozinho; sem o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
+**Testes da API:** `npm test`. Os testes unitários cobrem regras de tempo, fluxo de status, regra de cancelamento,
+gerador da demo (incluindo itens esgotados), detecção de pedido novo, validação das entradas e o ticker do tempo real.
+Os de integração (`*.int.spec.ts`) cobrem histórico (com o preenchimento dos pedidos antigos pela migration),
+cancelamento, disponibilidade do cardápio e os eventos Socket.IO (servidor e cliente de verdade). Eles rodam contra
+o Postgres do Docker (`npm run db:up`), num banco separado `kitchenflow_test` criado sozinho, um arquivo por vez; sem
+o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
 
 ## Publicar
 
 | O quê | Como |
 | --- | --- |
 | **API** | Projeto Vercel com raiz `apps/api` e região `gru1`. Variável `DATABASE_URL` (string *pooled* do Neon). Migrações: `npm run migration:run:prod -w @kitchenflow/api` com `DATABASE_URL` apontando para a string *direta*. `CORS_ORIGIN` é opcional (sem ela a API aceita qualquer origem — é pública, sem login e sem cookies). |
-| **App** | `cd apps/mobile && npx eas-cli update --channel production --environment production`. O Expo Go pega a versão nova pelo mesmo link/QR code. |
+| **App** | `cd apps/mobile && npx eas-cli update --channel production --environment production`. O Expo Go pega a versão nova pelo mesmo link/QR code (às vezes só na segunda abertura). |
+
+- **Ordem com migration nova:** rode as migrações no Neon **antes** de juntar na `main`. A junção publica a API
+  sozinha, e o código novo já consulta as colunas novas.
+- **Builds pulados:** a Vercel só monta a API quando mudam `apps/api`, `packages` ou os `package*.json` da raiz
+  (regra *Ignored Build Step* com `git diff`). Commit só do app aparece como "Canceled by Ignored Build Step", e isso é
+  normal. Por isso o `.vercelignore` **não** pode listar `.git`: sem ela o `git diff` falha e todo deploy dá erro.
+- **Testar no aparelho antes:** para mudança que só aparece no celular, publique numa branch separada
+  (`npx eas-cli update --branch teste-iphone --environment production`) e abra a atualização pelo link
+  `exp://u.expo.dev/<id-do-projeto>/group/<id-da-atualização>`. O link oficial não muda.
 
 ## Decisões técnicas e lições
 
@@ -149,6 +163,13 @@ Os de integração (`*.int.spec.ts`) rodam contra o Postgres do Docker (`npm run
 - **Socket.IO opcional:** a Vercel não mantém WebSocket, então o tempo real funciona onde a API é um processo
   contínuo e o app cai para o polling sozinho no resto. Os avisos só disparam consultas, o que mantém uma única
   fonte de verdade (a API) nos dois modos.
+- **Barra de abas flutuante no iPhone:** o iOS só abre espaço para ela no primeiro `ScrollView` da tela (no Salão,
+  a fileira de mesas), e o `SafeAreaView` do safe-area-context não conta a altura da barra. O botão de enviar ficava
+  escondido. As abas usam `disableAutomaticContentInsets` e a moldura das telas (`components/screen.tsx`) reserva o
+  espaço com o `SafeAreaView` de `react-native-screens/experimental`, que conta a barra.
+- **Histórico, cancelamento e disponibilidade no banco:** o evento do histórico é gravado no mesmo comando ou
+  transação que muda o pedido; `CHECK`s no Postgres recusam pedido cancelado sem motivo; a conferência de item
+  esgotado trava as linhas do cardápio (`FOR SHARE`) durante a criação do pedido.
 - **Nunca uma tela de "acordando o servidor":** as telas mostram o esqueleto do conteúdo enquanto carregam, e o banco
   fica na mesma região da API, então a primeira chamada depois de um tempo parado leva cerca de 2 s.
 
