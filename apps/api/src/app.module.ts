@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AccountsController } from './accounts/accounts.controller.js';
+import { AccountsService } from './accounts/accounts.service.js';
 import { buildDbOptions } from './database/db-options.js';
 import { MenuItem } from './database/entities/menu-item.entity.js';
 import { Order } from './database/entities/order.entity.js';
@@ -26,7 +28,7 @@ import { ReportsController, ReportsService } from './reports/reports.controller.
     DemoModule,
     RealtimeModule,
   ],
-  controllers: [HealthController, MenuController, OrdersController, ReportsController],
-  providers: [MenuService, OrdersService, ReportsService],
+  controllers: [HealthController, MenuController, OrdersController, ReportsController, AccountsController],
+  providers: [MenuService, OrdersService, ReportsService, AccountsService],
 })
 export class AppModule {}

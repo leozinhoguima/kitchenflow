@@ -1,6 +1,7 @@
-import { REALTIME_EVENTS, STATION_LABELS } from '@kitchenflow/shared';
-import type { ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { PAYMENT_METHOD_LABELS, REALTIME_EVENTS, STATION_LABELS } from '@kitchenflow/shared';
+import { useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { BarList, ColumnChart } from '@/components/charts';
 import { ErrorBar } from '@/components/error-bar';
 import { Screen } from '@/components/screen';
@@ -8,9 +9,16 @@ import { Skeleton } from '@/components/skeleton';
 import { useLayout } from '@/hooks/use-layout';
 import { useLiveData } from '@/hooks/use-live-data';
 import { api } from '@/lib/api';
-import { formatClock } from '@/lib/format';
+import { formatClock, formatPrice } from '@/lib/format';
 
 const fmtMin = (v: number | null) => (v === null ? '–' : `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} min`);
+
+const REPORT_EVENTS = [
+  REALTIME_EVENTS.orderCreated,
+  REALTIME_EVENTS.orderUpdated,
+  REALTIME_EVENTS.ordersChanged,
+  REALTIME_EVENTS.tablesChanged,
+];
 
 const STATUS = {
   bom: { text: 'Bom', box: 'bg-ok-soft', color: 'text-green-300', icon: '✓' },
@@ -21,18 +29,87 @@ const STATUS = {
 export function ReportsScreen() {
   const { isWide } = useLayout();
   const { data: r, error, realtime } = useLiveData(api.reports, {
-    events: [REALTIME_EVENTS.orderCreated, REALTIME_EVENTS.orderUpdated, REALTIME_EVENTS.ordersChanged],
+    events: REPORT_EVENTS,
     pollMs: 15_000,
     livePollMs: 60_000,
   });
+  const closed = useLiveData(api.accounts, { events: [REALTIME_EVENTS.tablesChanged], pollMs: 15_000, livePollMs: 60_000 });
+  const [detail, setDetail] = useState<string | null>(null);
+  const b = r?.billing;
 
   const onTimeStatus = r ? (r.totals.onTimeRate >= 85 ? 'bom' : r.totals.onTimeRate >= 70 ? 'atencao' : 'ruim') : undefined;
   const half = isWide ? 'w-1/2' : 'w-full';
 
   return (
     <Screen title="Relatórios do dia" subtitle={r ? `Desde ${formatClock(r.since)} (Brasília) · ${realtime === 'live' ? 'atualiza a cada pedido' : 'atualiza a cada 15 s'}` : ' '}>
-      <ErrorBar message={error} />
+      <ErrorBar message={error ?? closed.error} />
       <ScrollView contentContainerClassName="px-2.5 pb-10">
+        {/* Caixa do dia: só contas pagas */}
+        <Text className="px-1.5 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-stone-400">Caixa do dia</Text>
+        <View className="flex-row flex-wrap">
+          <Kpi wide={isWide} label="Faturamento" value={b ? formatPrice(b.revenueCents) : null} hint={b ? `${b.accounts} ${b.accounts === 1 ? 'conta paga' : 'contas pagas'}` : ''} />
+          <Kpi wide={isWide} label="Ticket médio" value={b ? (b.avgTicketCents === null ? '–' : formatPrice(b.avgTicketCents)) : null} hint="por conta" />
+          <Kpi wide={isWide} label="Serviço" value={b ? formatPrice(b.serviceCents) : null} hint="taxa de 10% cobrada" />
+          <Kpi
+            wide={isWide}
+            label="Descontos"
+            value={b ? formatPrice(b.discountCents) : null}
+            hint={b ? `em ${b.discountedAccounts} ${b.discountedAccounts === 1 ? 'conta' : 'contas'}` : ''}
+          />
+        </View>
+        <View className="flex-row flex-wrap">
+          <View className={`${half} p-1.5`}>
+            <Panel title="Por forma de pagamento" subtitle="Quanto entrou em cada forma (o troco já descontado)">
+              {b ? (
+                <BarList
+                  valueLabel="Valor"
+                  data={b.byMethod.map((m) => ({
+                    key: m.method,
+                    label: PAYMENT_METHOD_LABELS[m.method],
+                    value: m.amountCents,
+                    display: formatPrice(m.amountCents),
+                    detail: `${m.payments} ${m.payments === 1 ? 'pagamento' : 'pagamentos'}`,
+                  }))}
+                />
+              ) : (
+                <Skeleton className="h-40" />
+              )}
+            </Panel>
+          </View>
+          <View className={`${half} p-1.5`}>
+            <Panel title="Contas fechadas" subtitle="As mais recentes primeiro. Toque para ver os detalhes.">
+              {closed.data ? (
+                closed.data.accounts.length === 0 ? (
+                  <Text className="text-sm text-stone-500">Nenhuma conta fechada hoje.</Text>
+                ) : (
+                  <View>
+                    {closed.data.accounts.slice(0, 15).map((a) => (
+                      <Pressable
+                        key={a.id}
+                        onPress={() => setDetail(a.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Conta da mesa ${a.tableNumber}, ${formatPrice(a.totalCents)}`}
+                        className="flex-row items-center border-b border-stone-800 py-2.5 active:opacity-60">
+                        <Text className="w-16 text-sm font-semibold text-stone-100">Mesa {a.tableNumber}</Text>
+                        <Text className="w-12 text-xs tabular-nums text-stone-400">{formatClock(a.closedAt)}</Text>
+                        <Text className="flex-1 text-xs text-stone-400" numberOfLines={1}>
+                          {a.methods.map((m) => PAYMENT_METHOD_LABELS[m]).join(' + ')}
+                          {a.discountCents > 0 ? ' · desconto' : ''}
+                        </Text>
+                        <Text className="text-sm font-semibold tabular-nums text-stone-50">{formatPrice(a.totalCents)}</Text>
+                        <Text className="ml-2 text-stone-500">›</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )
+              ) : (
+                <Skeleton className="h-40" />
+              )}
+            </Panel>
+          </View>
+        </View>
+
+        <Text className="px-1.5 pb-1 pt-4 text-xs font-bold uppercase tracking-wider text-stone-400">Cozinha</Text>
         {/* Indicadores */}
         <View className="flex-row flex-wrap">
           <Kpi wide={isWide} label="Pedidos" value={r ? String(r.totals.orders) : null} hint={r ? `${r.totals.active} na cozinha agora${r.totals.cancelled ? ` · ${r.totals.cancelled} cancelado${r.totals.cancelled > 1 ? 's' : ''}` : ''}` : ''} />
@@ -99,6 +176,7 @@ export function ReportsScreen() {
           </View>
         </View>
       </ScrollView>
+      <AccountDetailSheet accountId={detail} onClose={() => setDetail(null)} />
     </Screen>
   );
 }

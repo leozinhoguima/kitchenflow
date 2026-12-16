@@ -36,4 +36,8 @@ export class OrderItem {
 
   @Column({ name: 'target_minutes', type: 'int' })
   targetMinutes: number;
+
+  /** Preço unitário no momento do pedido, em centavos. */
+  @Column({ name: 'unit_price_cents', type: 'int' })
+  unitPriceCents: number;
 }

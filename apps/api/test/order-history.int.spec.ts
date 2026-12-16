@@ -87,7 +87,7 @@ describe.skipIf(!db)('histórico de pedidos (integração com o banco)', () => {
         autoStartAt: t(18),
         autoReadyAt: t(10),
         autoDeliverAt: t(5),
-        items: [{ menuItemId: await menuIdByKey(ds, 'batata'), quantity: 1, station: 'fritura', targetMinutes: 8 }],
+        items: [{ menuItemId: await menuIdByKey(ds, 'batata'), quantity: 1, station: 'fritura', targetMinutes: 8, unitPriceCents: 2490 }],
       }),
     );
     await ds.query(

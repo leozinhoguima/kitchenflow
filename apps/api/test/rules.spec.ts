@@ -189,7 +189,7 @@ describe('pedidos da demo com itens esgotados', () => {
     new Map<string, MenuStockItem>(
       ['picanha', 'batata'].map((key) => [
         key,
-        { id: `id-${key}`, station: menuByKey(key).station, targetMinutes: menuByKey(key).targetMinutes, available: overrides[key] ?? true },
+        { id: `id-${key}`, station: menuByKey(key).station, targetMinutes: menuByKey(key).targetMinutes, priceCents: menuByKey(key).priceCents, available: overrides[key] ?? true },
       ]),
     );
 

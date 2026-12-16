@@ -1,5 +1,6 @@
-import { Column, Entity, Generated, Index, OneToMany, PrimaryGeneratedColumn, type Relation } from 'typeorm';
+import { Column, Entity, Generated, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, type Relation } from 'typeorm';
 import type { OrderSource, OrderStatus } from '@kitchenflow/shared';
+import { Account } from './account.entity.js';
 import { OrderItem } from './order-item.entity.js';
 
 @Entity({ name: 'orders' })
@@ -58,6 +59,15 @@ export class Order {
 
   @Column({ name: 'auto_deliver_at', type: 'timestamptz', nullable: true })
   autoDeliverAt: Date | null;
+
+  /** Conta da mesa em que o pedido entrou (null em pedidos de antes das contas). */
+  @Index('IDX_orders_account')
+  @Column({ name: 'account_id', type: 'uuid', nullable: true })
+  accountId: string | null;
+
+  @ManyToOne(() => Account, (a) => a.orders, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'account_id' })
+  account: Relation<Account> | null;
 
   @OneToMany(() => OrderItem, (item) => item.order, { cascade: true })
   items: Relation<OrderItem>[];

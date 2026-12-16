@@ -1,3 +1,9 @@
+import {
+  computeBill,
+  splitEvenly,
+  type DiscountInput,
+  type PaymentMethod,
+} from '@kitchenflow/shared';
 import { Rng } from './rng.js';
 import { MENU_SEED, type MenuSeedItem } from './menu-seed.js';
 
@@ -178,6 +184,7 @@ export interface MenuStockItem {
   id: string;
   station: MenuSeedItem['station'];
   targetMinutes: number;
+  priceCents: number;
   available: boolean;
 }
 
@@ -199,4 +206,78 @@ export function fitToMenu(
   });
   if (items.length === 0) return null;
   return { targetMinutes: Math.max(...items.map((it) => it.menuItem.targetMinutes)), items };
+}
+
+/* ---------------------------------------------------------------------------
+ * Contas das mesas na demonstração
+ * ------------------------------------------------------------------------- */
+
+/** Chance de um pedido novo entrar numa conta da demo já aberta (rodada de bebidas, sobremesa...). */
+export const JOIN_CHANCE = 0.45;
+
+/** Sorteio da mesa do pedido que chega em `at`: entrar numa conta aberta ou abrir uma nova. */
+export function tableRoll(day: string, at: Date): { join: boolean; pick: number } {
+  const rng = new Rng(`${day}|table|${at.toISOString()}`);
+  return { join: rng.chance(JOIN_CHANCE), pick: rng.next() };
+}
+
+/**
+ * Ritmo do fechamento de uma conta da demo: depois da última entrega, a mesa pede a conta
+ * (fica "fechando") em 2 a 5 min e paga 2 a 4 min depois.
+ */
+export function accountDelays(day: string, table: number, openedAt: Date): { billAfterMs: number; payAfterMs: number } {
+  const rng = new Rng(`${day}|account|${table}|${openedAt.toISOString()}`);
+  return { billAfterMs: rng.int(120, 300) * 1000, payAfterMs: rng.int(120, 240) * 1000 };
+}
+
+const DISCOUNT_REASONS = [
+  'Cortesia da casa: aniversário',
+  'Demora no atendimento',
+  'Cliente frequente',
+  'Prato voltou para a cozinha',
+] as const;
+
+export interface PlannedPayment {
+  serviceFee: boolean;
+  discount: (DiscountInput & { reason: string }) | null;
+  payments: { method: PaymentMethod; amountCents: number; receivedCents: number | null; changeCents: number | null }[];
+}
+
+/** Notas para o "valor recebido" em dinheiro, em centavos (R$ 10, 20, 50 e 100). */
+const CASH_STEPS = [1000, 2000, 5000, 10000] as const;
+
+/** Como a mesa da demo paga a conta: serviço, às vezes desconto, uma ou duas formas, troco no dinheiro. */
+export function planPayment(day: string, table: number, openedAt: Date, subtotalCents: number): PlannedPayment {
+  const rng = new Rng(`${day}|pay|${table}|${openedAt.toISOString()}`);
+  const serviceFee = rng.chance(0.9);
+  let discount: PlannedPayment['discount'] = null;
+  if (subtotalCents > 0 && rng.chance(0.1)) {
+    const reason = rng.pick(DISCOUNT_REASONS);
+    discount = rng.chance(0.5)
+      ? { type: 'percentual', value: rng.pick([5, 10, 15] as const), reason }
+      : { type: 'valor', value: Math.min(subtotalCents, rng.pick([500, 1000, 1500] as const)), reason };
+  }
+  const { totalCents } = computeBill({ subtotalCents, serviceFee, discount });
+  if (totalCents === 0) return { serviceFee, discount, payments: [] };
+
+  const method = (): PaymentMethod =>
+    rng.weighted(
+      [
+        { m: 'pix' as const, w: 40 },
+        { m: 'credito' as const, w: 30 },
+        { m: 'debito' as const, w: 20 },
+        { m: 'dinheiro' as const, w: 10 },
+      ],
+      (x) => x.w,
+    ).m;
+  // Às vezes a mesa divide entre duas formas de pagamento (metade em cada).
+  const parts = rng.chance(0.3) && totalCents >= 200 ? splitEvenly(totalCents, 2) : [totalCents];
+  const payments = parts.map((amountCents) => {
+    const m = method();
+    if (m !== 'dinheiro') return { method: m, amountCents, receivedCents: null, changeCents: null };
+    const step = rng.pick(CASH_STEPS);
+    const receivedCents = rng.chance(0.2) ? amountCents : Math.ceil(amountCents / step) * step;
+    return { method: m, amountCents, receivedCents, changeCents: receivedCents - amountCents };
+  });
+  return { serviceFee, discount, payments };
 }
