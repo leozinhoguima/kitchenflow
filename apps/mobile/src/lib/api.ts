@@ -1,4 +1,17 @@
-import type { MenuItemDto, OrderDto, OrderHistoryResponse, OrdersResponse, OrderStatus, ReportsResponse, Station } from '@kitchenflow/shared';
+import type {
+  AccountDto,
+  AccountsResponse,
+  MenuItemDto,
+  OrderDto,
+  OrderHistoryResponse,
+  OrdersResponse,
+  OrderStatus,
+  PayAccountBody,
+  ReportsResponse,
+  Station,
+  TableAccountResponse,
+  TablesResponse,
+} from '@kitchenflow/shared';
 import { syncServerClock } from './server-clock';
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'https://kitchenflow-api.vercel.app').replace(/\/$/, '');
@@ -54,4 +67,12 @@ export const api = {
     request<OrderDto>(`/orders/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   updateStatus: (id: string, status: OrderStatus) =>
     request<OrderDto>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  tables: () => request<TablesResponse>('/tables'),
+  tableAccount: (tableNumber: number) => request<TableAccountResponse>(`/tables/${tableNumber}/account`),
+  accounts: () => request<AccountsResponse>('/accounts'),
+  account: (id: string) => request<AccountDto>(`/accounts/${id}`),
+  requestBill: (id: string) => request<AccountDto>(`/accounts/${id}/request-bill`, { method: 'POST' }),
+  reopenAccount: (id: string) => request<AccountDto>(`/accounts/${id}/reopen`, { method: 'POST' }),
+  payAccount: (id: string, body: PayAccountBody) =>
+    request<AccountDto>(`/accounts/${id}/pay`, { method: 'POST', body: JSON.stringify(body) }),
 };

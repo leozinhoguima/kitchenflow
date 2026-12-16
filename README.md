@@ -38,6 +38,8 @@ Funciona direto no navegador do computador, sem instalar nada. No celular, use o
 3. O app abre na Cozinha. Lance um pedido no Salão e veja ele chegar (com aviso no topo e vibração). No tablet, deite a tela.
 4. Na Cozinha, toque no cabeçalho de um card para ver o **histórico** do pedido, ou use **Cancelar** (com justificativa).
    Na aba Cardápio, toque em **Gerenciar**, desligue um item e veja ele bloqueado no Salão.
+5. No Salão, escolha uma mesa laranja (ocupada) para ver o **consumo da mesa** e toque em **Fechar conta**:
+   serviço de 10 %, desconto com motivo, divisão por pessoa e pagamento misto com troco. A conta paga aparece nos Relatórios.
 
 API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
@@ -45,7 +47,7 @@ API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
 | Parte | Onde | O quê |
 | --- | --- | --- |
-| **App** | `apps/mobile` | Expo + Expo Router + NativeWind, no celular, no tablet e no navegador (Expo web). Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (lança pedidos por mesa, com observações; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos e pedidos por hora) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
+| **App** | `apps/mobile` | Expo + Expo Router + NativeWind, no celular, no tablet e no navegador (Expo web). Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (mapa de mesas livre/ocupada/fechando, consumo da mesa, lançamento de pedidos com observações e **fechamento de conta** com serviço, desconto, divisão e pagamento misto; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos, pedidos por hora e **caixa do dia**: faturamento, ticket médio, serviço, descontos, formas de pagamento e contas fechadas com detalhes) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
 | **API** | `apps/api` | NestJS + TypeORM + PostgreSQL, documentada com Swagger. Socket.IO para tempo real quando roda como processo contínuo. Roda como função na Vercel (região `gru1`, São Paulo). |
 | **Compartilhado** | `packages/shared` | Tipos, rótulos e as regras de tempo usadas pela API e pelo app. |
 
@@ -70,6 +72,17 @@ Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
   leitura nas linhas do cardápio. Pedidos que já estão na cozinha não mudam. A demonstração também não gera pedidos
   com item esgotado, e o reset diário volta tudo para disponível. No app: na aba Cardápio, o botão **Gerenciar**
   mostra um interruptor por item (desligado = esgotado); no Salão o item esgotado fica riscado e, se esgotar com o pedido montado, o envio fica bloqueado com aviso.
+- **Conta da mesa:** a mesa passa por livre → ocupada → fechando → livre. A conta abre sozinha no primeiro pedido
+  de uma mesa livre e os pedidos seguintes entram nela. O banco garante uma só conta ativa por mesa (índice único
+  parcial). `POST /api/accounts/:id/request-bill` deixa a mesa **fechando**: ela recusa pedidos novos com `409` até
+  `POST /api/accounts/:id/reopen`. `POST /api/accounts/:id/pay` com
+  `{ "serviceFee": true, "discount": { "type": "valor" | "percentual", "value": 10, "reason": "..." }, "payments": [{ "method": "pix", "amountCents": 2409 }, { "method": "dinheiro", "amountCents": 2409, "receivedCents": 3000 }] }`.
+  A API recalcula tudo e recusa pagamento menor que o total. Regras do cálculo: pedidos cancelados ficam fora; o
+  desconto (R$ ou %, motivo obrigatório de 5 a 200 caracteres) sai do consumo; o serviço de 10 % é calculado sobre o
+  consumo **já com desconto**; troco só no dinheiro. Os preços ficam copiados em cada item do pedido, então mudar o
+  cardápio não muda contas antigas. Consultas: `GET /api/tables`, `GET /api/tables/:n/account`, `GET /api/accounts`
+  (pagas, mais recentes primeiro) e `GET /api/accounts/:id`. Pedidos que ainda estão na cozinha quando a conta é paga
+  continuam no fluxo normal.
 - **Tempo-alvo do pedido** = o maior tempo-alvo entre os itens. Verde até 80 %, amarelo de 80 % a 100 %, vermelho acima.
   O cronômetro para quando o pedido fica pronto.
 - **Relatórios:** um pedido atrasou se `pronto − entrada > alvo`. O atraso conta para a estação do item mais demorado.
@@ -87,6 +100,10 @@ A API é serverless: não existe processo ligado para "criar pedidos a cada minu
 3. **Cozinha virtual.** Cada pedido da demo já nasce com os horários planejados de "começar", "ficar pronto" e
    "entregar" (a maioria no prazo, alguns no limite, alguns atrasados). Pedidos lançados por você no Salão só andam
    quando você mexe.
+   A demo também **abre, fecha e paga contas**: parte dos pedidos entra numa mesa já ocupada (rodada de bebida ou
+   sobremesa); alguns minutos depois da última entrega a mesa fica azul (fechando) e logo é paga, com serviço,
+   às vezes desconto com motivo, uma ou duas formas de pagamento e troco no dinheiro. Se você lançar um pedido numa
+   mesa da demo, a conta passa a ser sua e a demo não fecha mais ela.
 4. **Sem duplicar.** A geração roda numa transação com `SELECT … FOR UPDATE` na linha de estado da demo; várias
    instâncias ao mesmo tempo nunca criam o mesmo pedido.
 
@@ -101,6 +118,7 @@ Quando a API roda como processo contínuo (Docker ou `npm run dev:api`), ela abr
 | `order.updated` | pedido avançou ou foi cancelado |
 | `orders.changed` | a demonstração criou ou avançou pedidos (um aviso por rodada) |
 | `menu.updated` | item ficou esgotado ou disponível |
+| `tables.changed` | conta aberta, fechando, reaberta ou paga (pelo Salão ou pela demonstração) |
 
 - **O aviso não traz os dados, só dispara uma nova consulta.** O que aparece na tela é sempre o estado da API, então
   aviso repetido, fora de ordem ou perdido não deixa a tela errada. Avisos em sequência viram uma consulta só

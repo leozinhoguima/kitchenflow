@@ -1,7 +1,7 @@
 import { Controller, Get, Injectable, UseInterceptors } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { STATIONS, TIMEZONE, type ReportsResponse, type Station } from '@kitchenflow/shared';
+import { PAYMENT_METHODS, STATIONS, TIMEZONE, type PaymentMethod, type ReportsResponse, type Station } from '@kitchenflow/shared';
 import { DataSource } from 'typeorm';
 import { DemoTickInterceptor } from '../demo/demo-tick.interceptor.js';
 
@@ -24,7 +24,7 @@ export class ReportsService {
   async summary(): Promise<ReportsResponse> {
     const finishedLate = `(ready_at - created_at) > make_interval(mins => target_minutes)`;
 
-    const [[totals], byStation, topItems, perHour, [demo]] = await Promise.all([
+    const [[totals], byStation, topItems, perHour, [demo], [billing], byMethod] = await Promise.all([
       this.db.query(`
         SELECT count(*) FILTER (WHERE status <> 'cancelado')::int AS orders,
                count(*) FILTER (WHERE status = 'cancelado')::int AS cancelled,
@@ -61,7 +61,23 @@ export class ReportsService {
         [TIMEZONE],
       ),
       this.db.query(`SELECT min(created_at) AS since FROM orders`),
+      // Caixa: só contas pagas.
+      this.db.query(`
+        SELECT count(*)::int AS accounts,
+               COALESCE(sum(total_cents), 0)::int AS revenue,
+               COALESCE(sum(service_cents), 0)::int AS service,
+               COALESCE(sum(discount_cents), 0)::int AS discount,
+               count(*) FILTER (WHERE discount_cents > 0)::int AS discounted
+          FROM accounts WHERE status = 'paga'`),
+      this.db.query(`
+        SELECT p.method, sum(p.amount_cents)::int AS amount, count(*)::int AS payments
+          FROM account_payments p
+          JOIN accounts a ON a.id = p.account_id AND a.status = 'paga'
+         GROUP BY p.method`),
     ]);
+    const methodRows = new Map<string, { amount: number; payments: number }>(
+      byMethod.map((r: { method: string; amount: number; payments: number }) => [r.method, r]),
+    );
 
     const stationRows = new Map<string, { finished: number; late: number }>(
       byStation.map((r: { station: string; finished: number; late: number }) => [r.station, r]),
@@ -91,6 +107,19 @@ export class ReportsService {
         quantity: r.quantity,
       })),
       ordersPerHour: perHour.map((r: { hour: string; orders: number }) => ({ hour: r.hour, orders: r.orders })),
+      billing: {
+        revenueCents: billing.revenue,
+        accounts: billing.accounts,
+        avgTicketCents: billing.accounts ? Math.round(billing.revenue / billing.accounts) : null,
+        serviceCents: billing.service,
+        discountCents: billing.discount,
+        discountedAccounts: billing.discounted,
+        byMethod: PAYMENT_METHODS.map((method: PaymentMethod) => ({
+          method,
+          amountCents: methodRows.get(method)?.amount ?? 0,
+          payments: methodRows.get(method)?.payments ?? 0,
+        })),
+      },
     };
   }
 }

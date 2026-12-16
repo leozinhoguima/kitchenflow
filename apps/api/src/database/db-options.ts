@@ -1,4 +1,6 @@
 import type { DataSourceOptions } from 'typeorm';
+import { AccountPayment } from './entities/account-payment.entity.js';
+import { Account } from './entities/account.entity.js';
 import { DemoState } from './entities/demo-state.entity.js';
 import { MenuItem } from './entities/menu-item.entity.js';
 import { OrderEvent } from './entities/order-event.entity.js';
@@ -9,6 +11,7 @@ import { DemoAutomation1765584000000 } from './migrations/1765584000000-DemoAuto
 import { OrderEvents1765670400000 } from './migrations/1765670400000-OrderEvents.js';
 import { CancelOrders1765756800000 } from './migrations/1765756800000-CancelOrders.js';
 import { MenuAvailability1765843200000 } from './migrations/1765843200000-MenuAvailability.js';
+import { Accounts1765929600000 } from './migrations/1765929600000-Accounts.js';
 
 /**
  * Configuração única do banco, usada pela aplicação e pela CLI de migrations.
@@ -24,8 +27,8 @@ export function buildDbOptions(): DataSourceOptions {
   return {
     type: 'postgres',
     url,
-    entities: [MenuItem, Order, OrderItem, OrderEvent, DemoState],
-    migrations: [Init1765497600000, DemoAutomation1765584000000, OrderEvents1765670400000, CancelOrders1765756800000, MenuAvailability1765843200000],
+    entities: [MenuItem, Order, OrderItem, OrderEvent, DemoState, Account, AccountPayment],
+    migrations: [Init1765497600000, DemoAutomation1765584000000, OrderEvents1765670400000, CancelOrders1765756800000, MenuAvailability1765843200000, Accounts1765929600000],
     synchronize: false,
     migrationsRun: false,
     logging: ['error'],

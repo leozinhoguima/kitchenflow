@@ -16,6 +16,7 @@ import {
   type Station,
 } from '@kitchenflow/shared';
 import { DataSource, In } from 'typeorm';
+import { accountForSalonOrder } from '../accounts/open-account.js';
 import { MenuItem } from '../database/entities/menu-item.entity.js';
 import { OrderEvent } from '../database/entities/order-event.entity.js';
 import { Order } from '../database/entities/order.entity.js';
@@ -42,6 +43,7 @@ export function toOrderDto(order: Order, now: Date): OrderDto {
       notes: i.notes,
       station: i.station,
       targetMinutes: i.targetMinutes,
+      unitPriceCents: i.unitPriceCents,
     }));
   return {
     id: order.id,
@@ -57,6 +59,7 @@ export function toOrderDto(order: Order, now: Date): OrderDto {
     deliveredAt: order.deliveredAt?.toISOString() ?? null,
     cancelledAt: order.cancelledAt?.toISOString() ?? null,
     cancelReason: order.cancelReason,
+    accountId: order.accountId ?? null,
     elapsedSeconds,
     timing: computeTiming(elapsedSeconds, order.targetMinutes),
     stations: STATIONS.filter((s) => items.some((i) => i.station === s)),
@@ -129,6 +132,7 @@ export class OrdersService {
    * Lança um pedido. Recusa itens fora do cardápio (400) e itens esgotados (409, com os nomes).
    * A conferência do cardápio acontece dentro da transação, com trava de leitura nas linhas dos itens:
    * se alguém marcar um item como esgotado ao mesmo tempo, uma das duas operações espera a outra.
+   * O pedido entra na conta ativa da mesa (abre uma se a mesa estiver livre); mesa fechando a conta recusa (409).
    */
   async create(dto: CreateOrderDto): Promise<OrderDto> {
     const ids = [...new Set(dto.items.map((i) => i.menuItemId))];
@@ -150,13 +154,16 @@ export class OrdersService {
         );
       }
 
+      const createdAt = new Date();
+      const accountId = await accountForSalonOrder(m, dto.tableNumber, createdAt);
       const order = m.getRepository(Order).create({
         tableNumber: dto.tableNumber,
+        accountId,
         notes: dto.notes?.trim() || null,
         status: 'novo',
         source: 'salao',
         targetMinutes: Math.max(...dto.items.map((i) => byId.get(i.menuItemId)!.targetMinutes)),
-        createdAt: new Date(),
+        createdAt,
         items: dto.items.map((i) => {
           const menuItem = byId.get(i.menuItemId)!;
           return {
@@ -165,6 +172,7 @@ export class OrdersService {
             notes: i.notes?.trim() || null,
             station: menuItem.station,
             targetMinutes: menuItem.targetMinutes,
+            unitPriceCents: menuItem.priceCents,
           };
         }),
       });
@@ -180,6 +188,7 @@ export class OrdersService {
     });
     const created = await this.get(id);
     this.realtime?.orderCreated(created);
+    this.realtime?.tablesChanged([created.tableNumber]);
     return created;
   }
 

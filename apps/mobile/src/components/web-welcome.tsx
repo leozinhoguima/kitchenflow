@@ -14,9 +14,9 @@ const PLAY_URL = 'https://play.google.com/store/apps/details?id=host.exp.exponen
 
 const FEATURES = [
   ['Cozinha', 'Fila Novo → Preparando → Pronto com cronômetro: amarelo perto do tempo-alvo, vermelho quando atrasa.'],
-  ['Salão', 'O garçom escolhe a mesa, monta o pedido com observações e envia direto para a cozinha.'],
+  ['Salão', 'Mapa de mesas, consumo da mesa e fechamento de conta com serviço, desconto, divisão e pagamento misto.'],
   ['Retirada', 'Painel do balcão com os pedidos prontos em letras grandes e o tempo de espera.'],
-  ['Relatórios', 'Tempo médio, % no prazo, atrasos por estação, cancelados e pratos mais pedidos.'],
+  ['Relatórios', 'Caixa do dia, contas fechadas, tempo médio, % no prazo, atrasos por estação e pratos mais pedidos.'],
   ['Cardápio', 'Em Gerenciar, desligue o que acabou: o Salão bloqueia na hora, e a API recusa o pedido.'],
   ['Histórico e cancelamento', 'Cada etapa do pedido fica registrada; cancelar exige justificativa.'],
 ] as const;

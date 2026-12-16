@@ -51,6 +51,11 @@ export class RealtimeService {
     this.emit(REALTIME_EVENTS.ordersChanged, change);
   }
 
+  /** Contas mudaram: `tables` vazio = várias mesas (demonstração). */
+  tablesChanged(tables: number[]): void {
+    this.emit(REALTIME_EVENTS.tablesChanged, { tables });
+  }
+
   menuUpdated(item: MenuItemDto): void {
     this.emit(REALTIME_EVENTS.menuUpdated, { itemId: item.id, available: item.available });
   }

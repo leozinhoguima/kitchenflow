@@ -125,6 +125,8 @@ export interface OrderItemDto {
   notes: string | null;
   station: Station;
   targetMinutes: number;
+  /** Preço unitário copiado do cardápio no momento do pedido, em centavos. */
+  unitPriceCents: number;
 }
 
 export interface OrderDto {
@@ -142,6 +144,8 @@ export interface OrderDto {
   cancelledAt: string | null;
   /** Justificativa do cancelamento. */
   cancelReason: string | null;
+  /** Conta da mesa em que o pedido entrou (null em pedidos antigos, de antes das contas). */
+  accountId: string | null;
   /** Calculado no servidor no momento da resposta. */
   elapsedSeconds: number;
   timing: Timing;
@@ -197,6 +201,187 @@ export interface ReportsResponse {
   delaysByStation: { station: Station; finished: number; late: number; lateRate: number }[];
   topItems: { menuItemId: string; name: string; station: Station; quantity: number }[];
   ordersPerHour: { hour: string; orders: number }[];
+  /** Caixa do dia: só contas pagas. */
+  billing: BillingReport;
+}
+
+/* ---------------------------------------------------------------------------
+ * Mesas e contas
+ *
+ * A conta (sessão da mesa) abre sozinha no primeiro pedido de uma mesa livre e junta os pedidos
+ * seguintes até ser paga. Ciclo da mesa: livre → ocupada → fechando → livre.
+ * Valores sempre em centavos.
+ * ------------------------------------------------------------------------- */
+
+export const TABLE_COUNT = 30;
+
+export const TABLE_STATUSES = ['livre', 'ocupada', 'fechando'] as const;
+export type TableStatus = (typeof TABLE_STATUSES)[number];
+
+export const TABLE_STATUS_LABELS: Record<TableStatus, string> = {
+  livre: 'Livre',
+  ocupada: 'Ocupada',
+  fechando: 'Fechando a conta',
+};
+
+/** `aberta` e `fechando` ocupam a mesa; `paga` vai para o histórico e libera a mesa. */
+export const ACCOUNT_STATUSES = ['aberta', 'fechando', 'paga'] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
+
+export const tableStatusOf = (account: { status: AccountStatus } | null): TableStatus =>
+  !account || account.status === 'paga' ? 'livre' : account.status === 'fechando' ? 'fechando' : 'ocupada';
+
+export const PAYMENT_METHODS = ['dinheiro', 'pix', 'debito', 'credito'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  dinheiro: 'Dinheiro',
+  pix: 'Pix',
+  debito: 'Débito',
+  credito: 'Crédito',
+};
+
+/** Taxa de serviço (10%), marcada por padrão no fechamento. */
+export const SERVICE_FEE_PERCENT = 10;
+
+export const DISCOUNT_TYPES = ['valor', 'percentual'] as const;
+export type DiscountType = (typeof DISCOUNT_TYPES)[number];
+
+/** Limites do motivo do desconto (obrigatório). */
+export const DISCOUNT_REASON_MIN = 5;
+export const DISCOUNT_REASON_MAX = 200;
+
+/** Máximo de pessoas na divisão da conta. */
+export const MAX_SPLIT_PEOPLE = 20;
+
+export interface DiscountInput {
+  type: DiscountType;
+  /** Em centavos (`valor`) ou em porcentagem de 0 a 100 (`percentual`). */
+  value: number;
+}
+
+/** Consumo da mesa: soma dos itens dos pedidos que não foram cancelados. */
+export function billSubtotal(
+  orders: readonly { status: OrderStatus; items: readonly { quantity: number; unitPriceCents: number }[] }[],
+): number {
+  return orders
+    .filter((o) => o.status !== 'cancelado')
+    .reduce((sum, o) => sum + o.items.reduce((s, i) => s + i.quantity * i.unitPriceCents, 0), 0);
+}
+
+export interface BillTotals {
+  subtotalCents: number;
+  discountCents: number;
+  serviceCents: number;
+  totalCents: number;
+}
+
+/**
+ * Fecha a conta: o desconto sai do consumo e o serviço é calculado sobre o consumo já com desconto
+ * (cortesia não paga serviço). Total = consumo − desconto + serviço. O desconto nunca passa do consumo.
+ */
+export function computeBill(input: { subtotalCents: number; serviceFee: boolean; discount?: DiscountInput | null }): BillTotals {
+  const subtotalCents = Math.max(0, Math.round(input.subtotalCents));
+  const d = input.discount;
+  const raw = !d ? 0 : d.type === 'valor' ? Math.round(d.value) : Math.round((subtotalCents * d.value) / 100);
+  const discountCents = Math.min(subtotalCents, Math.max(0, raw));
+  const base = subtotalCents - discountCents;
+  const serviceCents = input.serviceFee ? Math.round((base * SERVICE_FEE_PERCENT) / 100) : 0;
+  return { subtotalCents, discountCents, serviceCents, totalCents: base + serviceCents };
+}
+
+/** Divide o total igualmente: os centavos que sobram vão para as primeiras pessoas. */
+export function splitEvenly(totalCents: number, people: number): number[] {
+  const n = Math.max(1, Math.floor(people));
+  const base = Math.floor(totalCents / n);
+  const rest = totalCents - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < rest ? 1 : 0));
+}
+
+/** Quanto já foi pago e quanto falta (nunca negativo). */
+export function paymentProgress(totalCents: number, payments: readonly { amountCents: number }[]): { paidCents: number; remainingCents: number } {
+  const paidCents = payments.reduce((sum, p) => sum + p.amountCents, 0);
+  return { paidCents, remainingCents: Math.max(0, totalCents - paidCents) };
+}
+
+export interface TableDto {
+  number: number;
+  status: TableStatus;
+  accountId: string | null;
+  openedAt: string | null;
+  /** Consumo da conta aberta (sem cancelados). */
+  subtotalCents: number;
+  /** Itens de pedidos ainda na cozinha (novo ou preparando). */
+  itemsInKitchen: number;
+}
+
+export interface TablesResponse {
+  serverNow: string;
+  tables: TableDto[];
+}
+
+export interface AccountPaymentDto {
+  id: string;
+  method: PaymentMethod;
+  /** Quanto este pagamento abateu da conta. */
+  amountCents: number;
+  /** Só dinheiro: quanto o cliente entregou e o troco. */
+  receivedCents: number | null;
+  changeCents: number | null;
+}
+
+export interface AccountDto extends BillTotals {
+  id: string;
+  tableNumber: number;
+  status: AccountStatus;
+  source: OrderSource;
+  openedAt: string;
+  billRequestedAt: string | null;
+  closedAt: string | null;
+  /** Taxa de serviço cobrada (null enquanto a conta não foi paga). */
+  serviceFee: boolean | null;
+  discountReason: string | null;
+  /** Do mais antigo para o mais novo. */
+  orders: OrderDto[];
+  payments: AccountPaymentDto[];
+}
+
+export interface TableAccountResponse {
+  serverNow: string;
+  account: AccountDto | null;
+}
+
+export interface AccountSummaryDto {
+  id: string;
+  tableNumber: number;
+  source: OrderSource;
+  openedAt: string;
+  closedAt: string;
+  totalCents: number;
+  discountCents: number;
+  methods: PaymentMethod[];
+}
+
+export interface AccountsResponse {
+  serverNow: string;
+  accounts: AccountSummaryDto[];
+}
+
+export interface PayAccountBody {
+  serviceFee: boolean;
+  discount?: (DiscountInput & { reason: string }) | null;
+  payments: { method: PaymentMethod; amountCents: number; receivedCents?: number }[];
+}
+
+export interface BillingReport {
+  /** Soma dos totais das contas pagas. */
+  revenueCents: number;
+  accounts: number;
+  avgTicketCents: number | null;
+  serviceCents: number;
+  discountCents: number;
+  discountedAccounts: number;
+  byMethod: { method: PaymentMethod; amountCents: number; payments: number }[];
 }
 
 /* ---------------------------------------------------------------------------
@@ -218,6 +403,8 @@ export const REALTIME_EVENTS = {
   ordersChanged: 'orders.changed',
   /** Item do cardápio ficou esgotado ou disponível. */
   menuUpdated: 'menu.updated',
+  /** Conta aberta, fechando, reaberta ou paga (pelo app ou pela demonstração). */
+  tablesChanged: 'tables.changed',
 } as const;
 export type RealtimeEventName = (typeof REALTIME_EVENTS)[keyof typeof REALTIME_EVENTS];
 
@@ -247,11 +434,17 @@ export interface MenuUpdatedEvent {
   available: boolean;
 }
 
+export interface TablesChangedEvent {
+  /** Mesas que mudaram (vazio = várias, pela demonstração). */
+  tables: number[];
+}
+
 export interface RealtimeEventPayloads {
   'order.created': OrderCreatedEvent;
   'order.updated': OrderUpdatedEvent;
   'orders.changed': OrdersChangedEvent;
   'menu.updated': MenuUpdatedEvent;
+  'tables.changed': TablesChangedEvent;
 }
 
 /**

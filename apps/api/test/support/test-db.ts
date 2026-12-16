@@ -40,7 +40,7 @@ export async function openTestDb(): Promise<DataSource | null> {
 
 /** Banco limpo com o cardápio da demo, e a demo "em dia" (não gera pedidos sozinha durante o teste). */
 export async function resetTestData(ds: DataSource): Promise<void> {
-  await ds.query(`TRUNCATE order_events, order_items, orders, menu_items RESTART IDENTITY`);
+  await ds.query(`TRUNCATE order_events, order_items, orders, account_payments, accounts, menu_items RESTART IDENTITY`);
   await ds.getRepository(MenuItem).insert(
     MENU_SEED.map(({ key, name, description, station, targetMinutes, priceCents }) => ({
       key,

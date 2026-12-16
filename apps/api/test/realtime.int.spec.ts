@@ -84,7 +84,8 @@ describe.skipIf(!db)('tempo real: avisos via Socket.IO (integração)', () => {
     await expect(orders.updateStatus(order.id, 'entregue')).rejects.toThrow();
     await expect(orders.cancel('00000000-0000-4000-8000-000000000000', 'Cliente desistiu')).rejects.toThrow();
     await settle();
-    expect(received.map((r) => r.event)).toEqual([REALTIME_EVENTS.orderCreated]);
+    // Só os avisos do pedido lançado (o pedido e a mesa que ficou ocupada); nada das operações recusadas.
+    expect(received.map((r) => r.event)).toEqual([REALTIME_EVENTS.orderCreated, REALTIME_EVENTS.tablesChanged]);
   });
 
   it('avisa quando um item esgota ou volta', async () => {
