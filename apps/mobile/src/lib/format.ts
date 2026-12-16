@@ -1,6 +1,10 @@
-const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+import { formatBRL } from '@kitchenflow/shared';
 
-export const formatPrice = (cents: number) => brl.format(cents / 100);
+/**
+ * Centavos → "R$ 1.234,56". Não usa Intl: no celular o motor JS pode ignorar o locale pt-BR
+ * e mostrar "R$ 67.98".
+ */
+export const formatPrice = formatBRL;
 
 /** 75 → "01:15"; 3725 → "1h02" */
 export function formatTimer(totalSeconds: number): string {

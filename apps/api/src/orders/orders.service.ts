@@ -17,6 +17,7 @@ import {
 } from '@kitchenflow/shared';
 import { DataSource, In } from 'typeorm';
 import { accountForSalonOrder } from '../accounts/open-account.js';
+import { releaseAccountOfOrder } from '../accounts/release.js';
 import { MenuItem } from '../database/entities/menu-item.entity.js';
 import { OrderEvent } from '../database/entities/order-event.entity.js';
 import { Order } from '../database/entities/order.entity.js';
@@ -208,7 +209,8 @@ export class OrdersService {
     const column = STATUS_TIME_COLUMN[status as keyof typeof STATUS_TIME_COLUMN];
     // Status e histórico mudam juntos, na mesma transação.
     // Só atualiza se ninguém mudou o status no meio do caminho (dois tablets na mesma cozinha).
-    await this.dataSource.transaction(async (m) => {
+    // Entregar o último pedido de uma mesa já paga libera a mesa, na mesma transação.
+    const released = await this.dataSource.transaction(async (m) => {
       const [rows] = await m.query(
         `UPDATE orders SET status = $1, ${column} = now() WHERE id = $2 AND status = $3 RETURNING ${column} AS at`,
         [status, id, current.status],
@@ -223,9 +225,11 @@ export class OrdersService {
         origin: 'app',
         createdAt: rows[0].at,
       });
+      return status === 'entregue' ? releaseAccountOfOrder(m, id) : null;
     });
     const updated = await this.get(id);
     this.realtime?.orderUpdated(updated);
+    if (released !== null) this.realtime?.tablesChanged([released]);
     return updated;
   }
 
@@ -244,7 +248,7 @@ export class OrdersService {
             `só pedidos ${CANCELLABLE_STATUSES.map((s) => ORDER_STATUS_LABELS[s].toLowerCase()).join(' ou ')}.`,
       );
     }
-    await this.dataSource.transaction(async (m) => {
+    const released = await this.dataSource.transaction(async (m) => {
       // Condicional ao status lido: se alguém avançou o pedido no meio do caminho, não cancela.
       const [rows] = await m.query(
         `UPDATE orders SET status = 'cancelado', cancelled_at = now(), cancel_reason = $1
@@ -262,9 +266,12 @@ export class OrdersService {
         origin: 'app',
         createdAt: rows[0].at,
       });
+      // Cancelar o último pedido pendente de uma mesa já paga também libera a mesa.
+      return releaseAccountOfOrder(m, id);
     });
     const cancelled = await this.get(id);
     this.realtime?.orderUpdated(cancelled);
+    if (released !== null) this.realtime?.tablesChanged([released]);
     return cancelled;
   }
 

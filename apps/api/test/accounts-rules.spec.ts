@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { billSubtotal, computeBill, paymentProgress, splitEvenly, tableStatusOf, TABLE_COUNT } from '@kitchenflow/shared';
+import { billSubtotal, computeBill, formatBRL, paymentProgress, splitEvenly, tableStatusOf, TABLE_COUNT } from '@kitchenflow/shared';
 import { DemoFloor, type FloorAccount } from '../src/demo/floor.js';
-import { accountDelays, planPayment } from '../src/demo/planner.js';
+import { MENU_SEED } from '../src/demo/menu-seed.js';
+import { accountDelays, dueArrivals, HISTORY_MS, planOrder, planPayment } from '../src/demo/planner.js';
 
 describe('cálculo da conta', () => {
   const orders = [
@@ -60,7 +61,17 @@ describe('cálculo da conta', () => {
     expect(tableStatusOf(null)).toBe('livre');
     expect(tableStatusOf({ status: 'aberta' })).toBe('ocupada');
     expect(tableStatusOf({ status: 'fechando' })).toBe('fechando');
+    expect(tableStatusOf({ status: 'aguardando' })).toBe('aguardando');
     expect(tableStatusOf({ status: 'paga' })).toBe('livre');
+  });
+
+  it('formata reais com vírgula e ponto de milhar, sem depender do Intl', () => {
+    expect(formatBRL(6798)).toBe('R$ 67,98');
+    expect(formatBRL(1442564)).toBe('R$ 14.425,64');
+    expect(formatBRL(123456789)).toBe('R$ 1.234.567,89');
+    expect(formatBRL(0)).toBe('R$ 0,00');
+    expect(formatBRL(5)).toBe('R$ 0,05');
+    expect(formatBRL(-1050)).toBe('-R$ 10,50');
   });
 });
 
@@ -88,12 +99,48 @@ describe('pagamento das contas da demo', () => {
     }
   });
 
-  it('pede a conta 2 a 5 min depois da última entrega e paga 2 a 4 min depois', () => {
-    const { billAfterMs, payAfterMs } = accountDelays(day, 3, opened);
-    expect(billAfterMs).toBeGreaterThanOrEqual(120_000);
-    expect(billAfterMs).toBeLessThanOrEqual(300_000);
-    expect(payAfterMs).toBeGreaterThanOrEqual(120_000);
-    expect(payAfterMs).toBeLessThanOrEqual(240_000);
+  it('paga de 10 a 25 min depois da última entrega (pede a conta em 8 a 20 min, paga 2 a 5 min depois)', () => {
+    for (let t = 1; t <= 30; t++) {
+      const { billAfterMs, payAfterMs } = accountDelays(day, t, new Date(opened.getTime() + t * 997_000));
+      expect(billAfterMs).toBeGreaterThanOrEqual(8 * 60_000);
+      expect(billAfterMs).toBeLessThanOrEqual(20 * 60_000);
+      expect(payAfterMs).toBeGreaterThanOrEqual(2 * 60_000);
+      expect(payAfterMs).toBeLessThanOrEqual(5 * 60_000);
+      expect(billAfterMs + payAfterMs).toBeGreaterThanOrEqual(10 * 60_000);
+      expect(billAfterMs + payAfterMs).toBeLessThanOrEqual(25 * 60_000);
+    }
+  });
+
+  it('varia: às vezes sem serviço, às vezes dividida igualmente, às vezes mista, desconto raro', () => {
+    let noService = 0;
+    let split = 0;
+    let mixed = 0;
+    let discounted = 0;
+    const methods = new Set<string>();
+    const n = 400;
+    for (let i = 0; i < n; i++) {
+      const subtotal = 3000 + i * 211;
+      const plan = planPayment(day, (i % 30) + 1, new Date(opened.getTime() + i * 61_000), subtotal);
+      if (!plan.serviceFee) noService++;
+      if (plan.discount) discounted++;
+      plan.payments.forEach((p) => methods.add(p.method));
+      const amounts = plan.payments.map((p) => p.amountCents);
+      // Dividida: 2 a 4 partes iguais (diferença de no máximo 1 centavo).
+      if (plan.payments.length >= 2 && Math.max(...amounts) - Math.min(...amounts) <= 1) {
+        split++;
+        expect(plan.payments.length).toBeLessThanOrEqual(4);
+      } else if (plan.payments.length === 2) {
+        mixed++;
+        expect(plan.payments[0]).toMatchObject({ method: 'dinheiro', changeCents: 0 });
+      }
+    }
+    expect(noService / n).toBeGreaterThan(0.05);
+    expect(noService / n).toBeLessThan(0.2);
+    expect(split / n).toBeGreaterThan(0.15);
+    expect(mixed / n).toBeGreaterThan(0.07);
+    expect(discounted / n).toBeLessThan(0.1);
+    expect(discounted).toBeGreaterThan(0);
+    expect([...methods].sort()).toEqual(['credito', 'debito', 'dinheiro', 'pix']);
   });
 });
 
@@ -184,6 +231,36 @@ describe('salão da demo (mesas e contas)', () => {
       expect(overlapping).toEqual([]);
       expect(a.tableNumber).not.toBe(5);
     }
+  });
+
+  it('as contas acompanham os pedidos: todo pedido entra numa conta e a maior parte já foi paga', () => {
+    const price = new Map(MENU_SEED.map((m) => [m.key, m.priceCents]));
+    const now = new Date('2026-12-15T21:00:00Z');
+    const { arrivals } = dueArrivals(day, new Date(now.getTime() - HISTORY_MS), now);
+    const floor = new DemoFloor(day, []);
+    let ordersCents = 0;
+    let deliveredCents = 0;
+    for (const t of arrivals) {
+      const p = planOrder(day, t);
+      const cents = p.items.reduce((s, i) => s + i.quantity * price.get(i.menuKey)!, 0);
+      const id = floor.place({ createdAt: t, autoDeliverAt: p.autoDeliverAt, preferredTable: p.tableNumber, subtotalCents: cents });
+      expect(id).not.toBeNull(); // nenhum pedido fica sem mesa
+      ordersCents += cents;
+      if (p.autoDeliverAt <= now) deliveredCents += cents;
+    }
+    floor.advanceTo(now);
+    const accounts = floor.changes;
+    const paid = accounts.filter((a) => a.status === 'paga');
+    const active = accounts.filter((a) => a.status !== 'paga');
+    // Todo o consumo está numa conta: paga ou ainda na mesa.
+    expect(accounts.reduce((s, a) => s + a.subtotalCents, 0)).toBe(ordersCents);
+    // Proporção: as contas pagas cobrem a maior parte do que já foi entregue.
+    const paidCents = paid.reduce((s, a) => s + a.subtotalCents, 0);
+    expect(paidCents / deliveredCents).toBeGreaterThan(0.6);
+    expect(paidCents).toBeLessThanOrEqual(deliveredCents);
+    expect(arrivals.length / paid.length).toBeLessThan(4); // ~2 a 3 pedidos por conta
+    expect(active.length).toBeGreaterThanOrEqual(8);
+    expect(active.length).toBeLessThanOrEqual(22);
   });
 
   it('mantém o salão movimentado sem lotar: algumas mesas ocupadas e muitas contas pagas', () => {

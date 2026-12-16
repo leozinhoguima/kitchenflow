@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import {
   billSubtotal,
   computeBill,
+  formatBRL,
   paymentProgress,
   TABLE_COUNT,
   tableStatusOf,
@@ -23,8 +24,7 @@ import type { PayAccountDto } from './dto.js';
 /** Quantas contas pagas devolver na lista (as mais recentes). */
 const PAID_LIMIT = 50;
 
-const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const money = (cents: number) => brl.format(cents / 100);
+const money = formatBRL;
 
 /** Consumo de uma conta, sem os pedidos cancelados (mesma regra de `billSubtotal`). */
 const SUBTOTAL_SQL = `
@@ -36,9 +36,10 @@ export function toAccountDto(account: Account, now: Date): AccountDto {
   const orders = [...(account.orders ?? [])]
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
     .map((o) => toOrderDto(o, now));
-  // Conta paga: valores gravados no pagamento. Conta ativa: consumo calculado agora, sem serviço nem desconto.
+  // Conta paga (mesmo aguardando a entrega): valores gravados no pagamento.
+  // Conta ativa: consumo calculado agora, sem serviço nem desconto.
   const totals =
-    account.status === 'paga'
+    account.status === 'paga' || account.status === 'aguardando'
       ? {
           subtotalCents: account.subtotalCents!,
           discountCents: account.discountCents,
@@ -54,6 +55,7 @@ export function toAccountDto(account: Account, now: Date): AccountDto {
     openedAt: account.openedAt.toISOString(),
     billRequestedAt: account.billRequestedAt?.toISOString() ?? null,
     closedAt: account.closedAt?.toISOString() ?? null,
+    releasedAt: account.releasedAt?.toISOString() ?? null,
     serviceFee: account.serviceFee,
     discountReason: account.discountReason,
     ...totals,
@@ -83,11 +85,11 @@ export class AccountsService {
       await this.dataSource.query(`
         SELECT a.id, a.table_number, a.status, a.opened_at,
                COALESCE(sum(i.quantity * i.unit_price_cents) FILTER (WHERE o.status <> 'cancelado'), 0)::int AS subtotal,
-               COALESCE(sum(i.quantity) FILTER (WHERE o.status IN ('novo','preparando')), 0)::int AS in_kitchen
+               COALESCE(sum(i.quantity) FILTER (WHERE o.status IN ('novo','preparando','pronto')), 0)::int AS in_kitchen
           FROM accounts a
           LEFT JOIN orders o ON o.account_id = a.id
           LEFT JOIN order_items i ON i.order_id = o.id
-         WHERE a.status IN ('aberta','fechando')
+         WHERE a.status IN ('aberta','fechando','aguardando')
          GROUP BY a.id`);
     const byTable = new Map(rows.map((r) => [r.table_number, r]));
     return {
@@ -106,7 +108,7 @@ export class AccountsService {
     };
   }
 
-  /** Conta ativa da mesa (aberta ou fechando), com os pedidos; null se a mesa está livre. */
+  /** Conta ativa da mesa (aberta, fechando ou paga aguardando a entrega), com os pedidos; null se a mesa está livre. */
   async tableAccount(tableNumber: number): Promise<TableAccountResponse> {
     const now = new Date();
     const found = await this.dataSource
@@ -114,7 +116,7 @@ export class AccountsService {
       .createQueryBuilder('a')
       .select('a.id')
       .where('a.table_number = :tableNumber', { tableNumber })
-      .andWhere(`a.status IN ('aberta','fechando')`)
+      .andWhere(`a.status IN ('aberta','fechando','aguardando')`)
       .getOne();
     return { serverNow: now.toISOString(), account: found ? toAccountDto(await this.load(found.id), now) : null };
   }
@@ -123,7 +125,7 @@ export class AccountsService {
     return toAccountDto(await this.load(id), new Date());
   }
 
-  /** Contas pagas, as mais recentes primeiro. */
+  /** Contas pagas (inclusive as que aguardam a entrega), as mais recentes primeiro. */
   async listPaid(): Promise<AccountsResponse> {
     const rows: {
       id: string;
@@ -139,7 +141,7 @@ export class AccountsService {
               array_remove(array_agg(DISTINCT p.method), NULL) AS methods
          FROM accounts a
          LEFT JOIN account_payments p ON p.account_id = a.id
-        WHERE a.status = 'paga'
+        WHERE a.status IN ('aguardando','paga')
         GROUP BY a.id
         ORDER BY a.closed_at DESC, a.id
         LIMIT $1`,
@@ -171,8 +173,10 @@ export class AccountsService {
   }
 
   /**
-   * Paga a conta: recalcula o consumo no servidor (sem cancelados), aplica desconto e serviço,
-   * confere os pagamentos e libera a mesa. Tudo na mesma transação, com trava na conta.
+   * Paga a conta: recalcula o consumo no servidor (sem cancelados), aplica desconto e serviço e
+   * confere os pagamentos. Tudo na mesma transação, com trava na conta.
+   * Sem pedido pendente, a mesa fica livre na hora. Com pedido novo, em preparo ou pronto, a conta fica
+   * `aguardando` ("paga · aguardando entrega") e a mesa só é liberada quando o último for entregue ou cancelado.
    */
   async pay(id: string, dto: PayAccountDto): Promise<AccountDto> {
     const table = await this.dataSource.transaction(async (m) => {
@@ -181,7 +185,7 @@ export class AccountsService {
         [id],
       );
       if (!account) throw new NotFoundException('Conta não encontrada');
-      if (account.status === 'paga') throw new ConflictException('Esta conta já foi paga.');
+      if (account.status === 'paga' || account.status === 'aguardando') throw new ConflictException('Esta conta já foi paga.');
 
       const [{ subtotal }] = await m.query(SUBTOTAL_SQL, [id]);
       const discount = dto.discount ?? null;
@@ -212,11 +216,16 @@ export class AccountsService {
       }
 
       const closedAt = new Date();
+      const [{ pending }]: { pending: number }[] = await m.query(
+        `SELECT count(*)::int AS pending FROM orders WHERE account_id = $1 AND status IN ('novo','preparando','pronto')`,
+        [id],
+      );
       await m.getRepository(Account).update(
         { id },
         {
-          status: 'paga',
+          status: pending > 0 ? 'aguardando' : 'paga',
           closedAt,
+          releasedAt: pending > 0 ? null : closedAt,
           serviceFee: dto.serviceFee,
           subtotalCents: bill.subtotalCents,
           discountCents: bill.discountCents,
@@ -248,7 +257,7 @@ export class AccountsService {
       const current = await this.dataSource.getRepository(Account).findOne({ where: { id }, select: { id: true, status: true } });
       if (!current) throw new NotFoundException('Conta não encontrada');
       throw new ConflictException(
-        current.status === 'paga'
+        current.status === 'paga' || current.status === 'aguardando'
           ? 'Esta conta já foi paga.'
           : current.status === 'fechando'
             ? 'A mesa já está fechando a conta.'

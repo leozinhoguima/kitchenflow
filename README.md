@@ -9,15 +9,15 @@ Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada p
 
 Funciona direto no navegador do computador, sem instalar nada. No celular, use o QR code em [Experimente](#experimente).
 
-![Um pedido lançado no Salão chega na Cozinha e começa a ser preparado; no Cardápio, um item é desligado e fica bloqueado no Salão](docs/kitchenflow-demo.gif)
+![No Salão, um pedido é lançado na mesa 5 e aparece no consumo da mesa; a conta é fechada com serviço de 10%, dividida por 2 e paga metade no Pix e metade em dinheiro com troco; a conta aparece nos Relatórios](docs/kitchenflow-demo.gif)
 
-| Cozinha no tablet | Retirada no tablet |
-| --- | --- |
-| ![Cozinha no tablet: três colunas com pedidos e cronômetros coloridos](docs/screens/cozinha-tablet.png) | ![Retirada no tablet: pedidos prontos com o número da mesa em destaque](docs/screens/retirada-tablet.png) |
+| Cozinha no tablet | Salão no tablet | Retirada no tablet |
+| --- | --- | --- |
+| ![Cozinha no tablet: três colunas com pedidos e cronômetros coloridos; na coluna Pronto, o pedido aguarda a retirada no balcão](docs/screens/cozinha-tablet.png) | ![Salão no tablet: mapa de mesas com quatro cores e a mesa 22 paga, aguardando a entrega dos pedidos](docs/screens/salao-tablet.png) | ![Retirada no tablet: pedidos prontos com o número da mesa em destaque](docs/screens/retirada-tablet.png) |
 
-| Salão no celular | Relatórios no celular |
-| --- | --- |
-| ![Salão no celular: escolha da mesa e itens do cardápio](docs/screens/salao-celular.png) | ![Relatórios no celular: indicadores e pedidos por hora](docs/screens/relatorios-celular.png) |
+| Salão no celular | Fechar conta | Relatórios no celular |
+| --- | --- | --- |
+| ![Salão no celular: mapa de mesas por cor, com a legenda livre, ocupada, fechando e paga aguardando, e a faixa com o consumo da mesa](docs/screens/salao-celular.png) | ![Fechar conta no celular: serviço de 10%, conta dividida por 2 e um pagamento em Pix lançado](docs/screens/fechar-conta-celular.png) | ![Relatórios no celular: caixa do dia com faturamento, ticket médio, serviço, descontos e formas de pagamento](docs/screens/relatorios-celular.png) |
 
 | Cardápio no celular | Gerenciar disponibilidade |
 | --- | --- |
@@ -40,6 +40,8 @@ Funciona direto no navegador do computador, sem instalar nada. No celular, use o
    Na aba Cardápio, toque em **Gerenciar**, desligue um item e veja ele bloqueado no Salão.
 5. No Salão, escolha uma mesa laranja (ocupada) para ver o **consumo da mesa** e toque em **Fechar conta**:
    serviço de 10 %, desconto com motivo, divisão por pessoa e pagamento misto com troco. A conta paga aparece nos Relatórios.
+   Se ainda houver pedido na cozinha, a mesa fica violeta (**paga · aguardando entrega**) até a Retirada entregar tudo.
+   Seus pedidos aparecem na Cozinha com o selo **Seu pedido**: a demonstração não mexe neles por 15 minutos.
 
 API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
@@ -47,7 +49,7 @@ API pública + Swagger: https://kitchenflow-api.vercel.app/api/docs
 
 | Parte | Onde | O quê |
 | --- | --- | --- |
-| **App** | `apps/mobile` | Expo + Expo Router + NativeWind, no celular, no tablet e no navegador (Expo web). Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (mapa de mesas livre/ocupada/fechando, consumo da mesa, lançamento de pedidos com observações e **fechamento de conta** com serviço, desconto, divisão e pagamento misto; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos, pedidos por hora e **caixa do dia**: faturamento, ticket médio, serviço, descontos, formas de pagamento e contas fechadas com detalhes) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
+| **App** | `apps/mobile` | Expo + Expo Router + NativeWind, no celular, no tablet e no navegador (Expo web). Cinco abas: **Cozinha** (3 colunas no tablet, filtro por estação, histórico e cancelamento de pedidos, aviso de pedido novo), **Salão** (mapa de mesas livre/ocupada/fechando/paga aguardando a entrega, consumo da mesa, lançamento de pedidos com observações e **fechamento de conta** com serviço, desconto, divisão e pagamento misto; itens esgotados ficam bloqueados), **Retirada** (balcão para os garçons: pedidos prontos em letras grandes, ficam amarelos com 4 min e vermelhos com 8 min de espera), **Relatórios** (tempo médio, % no prazo, atrasos por estação, cancelados, pratos mais pedidos, pedidos por hora e **caixa do dia**: faturamento, ticket médio, serviço, descontos, formas de pagamento e contas fechadas com detalhes) e **Cardápio** (marca itens como disponíveis ou esgotados). Selo **Ao vivo** quando conectado ao tempo real. |
 | **API** | `apps/api` | NestJS + TypeORM + PostgreSQL, documentada com Swagger. Socket.IO para tempo real quando roda como processo contínuo. Roda como função na Vercel (região `gru1`, São Paulo). |
 | **Compartilhado** | `packages/shared` | Tipos, rótulos e as regras de tempo usadas pela API e pelo app. |
 
@@ -61,6 +63,9 @@ Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
   status anterior, status novo, horário e origem (`app` ou `demo`). O evento é gravado na mesma transação
   (ou no mesmo comando SQL, na cozinha virtual) que muda o pedido, então os dois nunca ficam diferentes.
   Consulta: `GET /api/orders/:id/history`; no app, toque no cabeçalho do card na Cozinha.
+- **Entrega:** a cozinha marca **pronto**; quem marca **entregue** é o garçom, na aba **Retirada** (balcão). Na
+  Cozinha, a coluna Pronto só informa "aguardando retirada no balcão", com um link discreto **marcar entregue** para
+  quem testa num aparelho só.
 - **Cancelamento:** só pedidos `novo` ou `preparando` (depois de pronto, a comida já foi feita).
   `POST /api/orders/:id/cancel` com `{ "reason": "..." }` — justificativa obrigatória, de 5 a 200 caracteres.
   Pronto, entregue ou já cancelado recebe `409`. O motivo fica no pedido e no histórico; o banco recusa pedido
@@ -72,7 +77,7 @@ Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
   leitura nas linhas do cardápio. Pedidos que já estão na cozinha não mudam. A demonstração também não gera pedidos
   com item esgotado, e o reset diário volta tudo para disponível. No app: na aba Cardápio, o botão **Gerenciar**
   mostra um interruptor por item (desligado = esgotado); no Salão o item esgotado fica riscado e, se esgotar com o pedido montado, o envio fica bloqueado com aviso.
-- **Conta da mesa:** a mesa passa por livre → ocupada → fechando → livre. A conta abre sozinha no primeiro pedido
+- **Conta da mesa:** a mesa passa por livre → ocupada → fechando → (paga · aguardando entrega) → livre. A conta abre sozinha no primeiro pedido
   de uma mesa livre e os pedidos seguintes entram nela. O banco garante uma só conta ativa por mesa (índice único
   parcial). `POST /api/accounts/:id/request-bill` deixa a mesa **fechando**: ela recusa pedidos novos com `409` até
   `POST /api/accounts/:id/reopen`. `POST /api/accounts/:id/pay` com
@@ -81,8 +86,13 @@ Monorepo com npm workspaces. Banco Neon (PostgreSQL 17) na mesma região da API.
   desconto (R$ ou %, motivo obrigatório de 5 a 200 caracteres) sai do consumo; o serviço de 10 % é calculado sobre o
   consumo **já com desconto**; troco só no dinheiro. Os preços ficam copiados em cada item do pedido, então mudar o
   cardápio não muda contas antigas. Consultas: `GET /api/tables`, `GET /api/tables/:n/account`, `GET /api/accounts`
-  (pagas, mais recentes primeiro) e `GET /api/accounts/:id`. Pedidos que ainda estão na cozinha quando a conta é paga
-  continuam no fluxo normal.
+  (pagas, mais recentes primeiro) e `GET /api/accounts/:id`.
+- **Paga · aguardando entrega:** a conta pode ser paga a qualquer momento, mas a mesa só volta a ficar livre quando
+  todos os pedidos da conta estiverem entregues ou cancelados. Se ainda houver pedido novo, em preparo ou pronto, o
+  pagamento deixa a conta em `aguardando` (já conta no caixa do dia, pelo horário do pagamento). Nesse estado a mesa
+  recusa pedidos novos com `409`, não reabre e não abre outra conta (o índice único inclui `aguardando`). Quando o
+  último pedido é entregue ou cancelado, a conta vira `paga` e grava `released_at` **na mesma transação** que muda o
+  pedido (também na cozinha virtual), e o evento `tables.changed` avisa os aparelhos.
 - **Tempo-alvo do pedido** = o maior tempo-alvo entre os itens. Verde até 80 %, amarelo de 80 % a 100 %, vermelho acima.
   O cronômetro para quando o pedido fica pronto.
 - **Relatórios:** um pedido atrasou se `pronto − entrada > alvo`. O atraso conta para a estação do item mais demorado.
@@ -98,12 +108,16 @@ A API é serverless: não existe processo ligado para "criar pedidos a cada minu
 2. **Reset diário.** A primeira chamada de cada dia (horário de Brasília) recria o cardápio e 3 horas de histórico,
    sempre do mesmo jeito.
 3. **Cozinha virtual.** Cada pedido da demo já nasce com os horários planejados de "começar", "ficar pronto" e
-   "entregar" (a maioria no prazo, alguns no limite, alguns atrasados). Pedidos lançados por você no Salão só andam
-   quando você mexe.
-   A demo também **abre, fecha e paga contas**: parte dos pedidos entra numa mesa já ocupada (rodada de bebida ou
-   sobremesa); alguns minutos depois da última entrega a mesa fica azul (fechando) e logo é paga, com serviço,
-   às vezes desconto com motivo, uma ou duas formas de pagamento e troco no dinheiro. Se você lançar um pedido numa
-   mesa da demo, a conta passa a ser sua e a demo não fecha mais ela.
+   "entregar" (a maioria no prazo, alguns no limite, alguns atrasados).
+   A demo também **abre, fecha e paga contas**, então o caixa do dia acompanha o volume da cozinha: parte dos pedidos
+   entra numa mesa já ocupada (rodada de bebida ou sobremesa); de 8 a 20 min depois da última entrega a mesa pede a
+   conta (fica azul) e de 2 a 5 min depois paga, ou seja, de 10 a 25 min depois da última entrega. O pagamento varia:
+   serviço de 10 % na maioria das contas, desconto raro e sempre com motivo, conta dividida em partes iguais (2 a 4
+   pessoas), pagamento misto, Pix, débito, crédito e dinheiro com troco.
+   **Seus pedidos são seus:** o que você lança no Salão (selo **Seu pedido** na Cozinha) só anda quando você mexe, e
+   uma mesa da demo em que você lançar um pedido passa a ser sua. Para a fila não travar, depois de **15 min sem
+   nenhuma mudança** a demo assume: o pedido parado ganha horários a partir de agora e a cozinha virtual leva até a
+   entrega; a conta sua sem pedido pendente e parada há 15 min é fechada pela demo.
 4. **Sem duplicar.** A geração roda numa transação com `SELECT … FOR UPDATE` na linha de estado da demo; várias
    instâncias ao mesmo tempo nunca criam o mesmo pedido.
 
@@ -161,7 +175,8 @@ depois `npm run dev:api`.
 **Testes da API:** `npm test`. Os testes unitários cobrem regras de tempo, fluxo de status, regra de cancelamento,
 gerador da demo (incluindo itens esgotados), detecção de pedido novo, validação das entradas e o ticker do tempo real.
 Os de integração (`*.int.spec.ts`) cobrem histórico (com o preenchimento dos pedidos antigos pela migration),
-cancelamento, disponibilidade do cardápio e os eventos Socket.IO (servidor e cliente de verdade). Eles rodam contra
+cancelamento, disponibilidade do cardápio, contas das mesas (incluindo a mesa paga aguardando a entrega), a demo
+assumindo pedidos e contas parados do visitante e os eventos Socket.IO (servidor e cliente de verdade). Eles rodam contra
 o Postgres do Docker (`npm run db:up`), num banco separado `kitchenflow_test` criado sozinho, um arquivo por vez; sem
 o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
 
@@ -211,6 +226,16 @@ o banco no ar, eles são pulados. Para outro endereço, use `TEST_DATABASE_URL`.
   largura das listas e as mesas quebram em linhas, porque com mouse não dá para rolar uma fileira para o lado.
 - **Nunca uma tela de "acordando o servidor":** as telas mostram o esqueleto do conteúdo enquanto carregam, e o banco
   fica na mesma região da API, então a primeira chamada depois de um tempo parado leva cerca de 2 s.
+- **Dinheiro sem `Intl`:** os valores em R$ passam por `formatBRL` (em `packages/shared`), que monta "R$ 1.234,56"
+  na mão: no celular, o motor JavaScript pode ignorar o formato pt-BR e mostrar "R$ 67.98".
+- **Endereço errado:** `/cozinha` leva para a Cozinha, e qualquer outro endereço que não existe mostra uma página
+  "Página não encontrada" no tema do app, com um botão de volta para a Cozinha (`app/+not-found.tsx`).
+
+## Próximos passos
+
+- **Pronto por estação:** hoje o pedido inteiro fica pronto de uma vez. A ideia é cada estação marcar a sua parte
+  (por exemplo, o bar entrega as bebidas antes da chapa terminar), com a Retirada mostrando o que já pode ir para a
+  mesa. Ainda não implementado.
 
 ## Licença
 

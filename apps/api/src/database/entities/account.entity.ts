@@ -5,7 +5,8 @@ import { Order } from './order.entity.js';
 
 /**
  * Conta da mesa (sessão): abre no primeiro pedido de uma mesa livre, junta os pedidos seguintes
- * e é paga. Só pode haver uma conta aberta ou fechando por mesa (índice único parcial no banco).
+ * e é paga. Só pode haver uma conta ativa (aberta, fechando ou aguardando a entrega) por mesa
+ * (índice único parcial no banco).
  */
 @Entity({ name: 'accounts' })
 export class Account {
@@ -30,6 +31,10 @@ export class Account {
 
   @Column({ name: 'closed_at', type: 'timestamptz', nullable: true })
   closedAt: Date | null;
+
+  /** Quando a mesa ficou livre: no pagamento, ou depois, quando o último pedido foi entregue ou cancelado. */
+  @Column({ name: 'released_at', type: 'timestamptz', nullable: true })
+  releasedAt: Date | null;
 
   /** Valores gravados no pagamento (antes disso o consumo é calculado a partir dos pedidos). */
   @Column({ name: 'service_fee', type: 'boolean', nullable: true })

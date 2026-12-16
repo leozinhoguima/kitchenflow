@@ -12,6 +12,7 @@ import { OrderEvents1765670400000 } from './migrations/1765670400000-OrderEvents
 import { CancelOrders1765756800000 } from './migrations/1765756800000-CancelOrders.js';
 import { MenuAvailability1765843200000 } from './migrations/1765843200000-MenuAvailability.js';
 import { Accounts1765929600000 } from './migrations/1765929600000-Accounts.js';
+import { AccountAwaitingDelivery1766016000000 } from './migrations/1766016000000-AccountAwaitingDelivery.js';
 
 /**
  * Configuração única do banco, usada pela aplicação e pela CLI de migrations.
@@ -28,7 +29,7 @@ export function buildDbOptions(): DataSourceOptions {
     type: 'postgres',
     url,
     entities: [MenuItem, Order, OrderItem, OrderEvent, DemoState, Account, AccountPayment],
-    migrations: [Init1765497600000, DemoAutomation1765584000000, OrderEvents1765670400000, CancelOrders1765756800000, MenuAvailability1765843200000, Accounts1765929600000],
+    migrations: [Init1765497600000, DemoAutomation1765584000000, OrderEvents1765670400000, CancelOrders1765756800000, MenuAvailability1765843200000, Accounts1765929600000, AccountAwaitingDelivery1766016000000],
     synchronize: false,
     migrationsRun: false,
     logging: ['error'],
