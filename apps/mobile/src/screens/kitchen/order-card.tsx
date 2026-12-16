@@ -20,13 +20,16 @@ const TIMING_STYLE: Record<Timing, { border: string; badge: string; text: string
   atrasado: { border: 'border-late', badge: 'bg-late', text: 'text-white' },
 };
 
+/** Ação principal da Cozinha. Pronto não tem: quem marca a entrega é o garçom, na Retirada. */
 const ACTION_LABEL: Record<OrderStatus, string> = {
   novo: 'Começar preparo',
   preparando: 'Marcar como pronto',
-  pronto: 'Entregue na mesa',
+  pronto: '',
   entregue: '',
   cancelado: '',
 };
+
+const VISITOR_BADGE_A11Y = 'Seu pedido: lançado por você no Salão. A demonstração não mexe nele por 15 minutos.';
 
 /** Abaixo desta largura (coluna de tablet em pé, ~250 px) o card empilha cabeçalho e botões. */
 const NARROW_CARD = 320;
@@ -34,7 +37,7 @@ const NARROW_CARD = 320;
 const ACTION_STYLE: Record<OrderStatus, string> = {
   novo: 'bg-sky-600',
   preparando: 'bg-ok',
-  pronto: 'bg-stone-200',
+  pronto: '',
   entregue: '',
   cancelado: '',
 };
@@ -75,8 +78,8 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
           <View className="flex-row flex-wrap items-center">
             <Text className="mr-2 text-lg font-bold text-stone-50">Mesa {order.tableNumber}</Text>
             {order.source === 'salao' ? (
-              <View className="rounded-md bg-sky-900 px-1.5 py-0.5">
-                <Text className="text-[10px] font-bold uppercase text-sky-200">Salão</Text>
+              <View className="rounded-md bg-sky-900 px-1.5 py-0.5" accessible accessibilityLabel={VISITOR_BADGE_A11Y}>
+                <Text className="text-[10px] font-bold uppercase text-sky-200">Seu pedido</Text>
               </View>
             ) : null}
           </View>
@@ -118,8 +121,27 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
         </View>
       ) : null}
 
+      {/* Pronto: só informa; a entrega é marcada na Retirada (o link discreto serve a quem testa só no tablet). */}
+      {order.status === 'pronto' ? (
+        <View className="m-3 mt-3 flex-row items-center rounded-xl bg-stone-800 px-3 py-2.5">
+          <Text className="flex-1 text-sm text-stone-300">Pronto · aguardando retirada no balcão</Text>
+          {busy ? (
+            <ActivityIndicator color="#a8a29e" />
+          ) : (
+            <Pressable
+              onPress={() => onAdvance(order, 'entregue')}
+              accessibilityRole="button"
+              accessibilityLabel={`Marcar pedido da mesa ${order.tableNumber} como entregue`}
+              hitSlop={8}
+              className="ml-2 active:opacity-60">
+              <Text className="text-xs text-stone-400 underline">marcar entregue</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : null}
+
       {/* Ação */}
-      {next ? (
+      {next && order.status !== 'pronto' ? (
         <View className={`m-3 mt-3 ${narrow ? '' : 'flex-row'}`}>
           {cancellable && !narrow ? (
             <Pressable
@@ -139,7 +161,7 @@ function OrderCardBase({ order, now, station, busy, onAdvance, onOpenHistory, on
             {busy ? (
               <ActivityIndicator color="#0c0a09" />
             ) : (
-              <Text className={`text-base font-bold ${order.status === 'pronto' ? 'text-stone-950' : 'text-white'}`}>
+              <Text className="text-base font-bold text-white">
                 {ACTION_LABEL[order.status]}
               </Text>
             )}

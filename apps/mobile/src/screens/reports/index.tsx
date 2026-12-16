@@ -198,7 +198,12 @@ function Kpi({ label, value, hint, status, wide }: { label: string; value: strin
             </View>
           ) : null}
         </View>
-        {value === null ? <Skeleton className="mt-2 h-8 w-20" /> : <Text className="mt-1 text-2xl font-bold tabular-nums text-stone-50">{value}</Text>}
+        {value === null ? <Skeleton className="mt-2 h-8 w-20" /> : (
+          // No celular o cartão é estreito: valores em reais (ex.: R$ 14.425,64) não podem quebrar linha.
+          <Text className={`mt-1 font-bold tabular-nums text-stone-50 ${wide ? 'text-2xl' : 'text-xl'}`} numberOfLines={1}>
+            {value}
+          </Text>
+        )}
         <Text className="mt-1 text-xs text-stone-500" numberOfLines={2}>
           {hint}
         </Text>

@@ -209,27 +209,46 @@ export interface ReportsResponse {
  * Mesas e contas
  *
  * A conta (sessão da mesa) abre sozinha no primeiro pedido de uma mesa livre e junta os pedidos
- * seguintes até ser paga. Ciclo da mesa: livre → ocupada → fechando → livre.
+ * seguintes até ser paga. Ciclo da mesa: livre → ocupada → fechando → (paga · aguardando entrega) → livre.
+ * A mesa só fica livre quando todos os pedidos da conta foram entregues ou cancelados.
  * Valores sempre em centavos.
  * ------------------------------------------------------------------------- */
 
 export const TABLE_COUNT = 30;
 
-export const TABLE_STATUSES = ['livre', 'ocupada', 'fechando'] as const;
+export const TABLE_STATUSES = ['livre', 'ocupada', 'fechando', 'aguardando'] as const;
 export type TableStatus = (typeof TABLE_STATUSES)[number];
 
 export const TABLE_STATUS_LABELS: Record<TableStatus, string> = {
   livre: 'Livre',
   ocupada: 'Ocupada',
   fechando: 'Fechando a conta',
+  aguardando: 'Paga · aguardando entrega',
 };
 
-/** `aberta` e `fechando` ocupam a mesa; `paga` vai para o histórico e libera a mesa. */
-export const ACCOUNT_STATUSES = ['aberta', 'fechando', 'paga'] as const;
+/**
+ * `aberta`, `fechando` e `aguardando` ocupam a mesa.
+ * `aguardando`: a conta foi paga, mas ainda há pedido na cozinha ou no balcão (novo, preparando ou pronto);
+ * vira `paga` sozinha quando o último pedido é entregue ou cancelado.
+ * `paga` vai para o histórico e libera a mesa.
+ */
+export const ACCOUNT_STATUSES = ['aberta', 'fechando', 'aguardando', 'paga'] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
+/** Contas que ocupam a mesa. */
+export const ACTIVE_ACCOUNT_STATUSES = ['aberta', 'fechando', 'aguardando'] as const satisfies readonly AccountStatus[];
+/** Contas já pagas (entram no caixa), com ou sem pedido ainda por entregar. */
+export const PAID_ACCOUNT_STATUSES = ['aguardando', 'paga'] as const satisfies readonly AccountStatus[];
+
+/** Pedidos que ainda seguram a mesa: não foram entregues nem cancelados. */
+export const UNDELIVERED_ORDER_STATUSES = ['novo', 'preparando', 'pronto'] as const satisfies readonly OrderStatus[];
+
 export const tableStatusOf = (account: { status: AccountStatus } | null): TableStatus =>
-  !account || account.status === 'paga' ? 'livre' : account.status === 'fechando' ? 'fechando' : 'ocupada';
+  !account || account.status === 'paga'
+    ? 'livre'
+    : account.status === 'aberta'
+      ? 'ocupada'
+      : account.status;
 
 export const PAYMENT_METHODS = ['dinheiro', 'pix', 'debito', 'credito'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -290,6 +309,18 @@ export function computeBill(input: { subtotalCents: number; serviceFee: boolean;
   return { subtotalCents, discountCents, serviceCents, totalCents: base + serviceCents };
 }
 
+/**
+ * Centavos → "R$ 1.234,56", sem depender do `Intl` (no celular o motor de JavaScript pode ignorar o
+ * locale pt-BR e devolver "R$ 1234.56"). Usado no app e nas mensagens da API.
+ */
+export function formatBRL(cents: number): string {
+  const rounded = Math.round(cents);
+  const abs = Math.abs(rounded);
+  const reais = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const centavos = String(abs % 100).padStart(2, '0');
+  return `${rounded < 0 ? '-' : ''}R$ ${reais},${centavos}`;
+}
+
 /** Divide o total igualmente: os centavos que sobram vão para as primeiras pessoas. */
 export function splitEvenly(totalCents: number, people: number): number[] {
   const n = Math.max(1, Math.floor(people));
@@ -337,7 +368,10 @@ export interface AccountDto extends BillTotals {
   source: OrderSource;
   openedAt: string;
   billRequestedAt: string | null;
+  /** Horário do pagamento. */
   closedAt: string | null;
+  /** Quando a mesa ficou livre (último pedido entregue ou cancelado); null enquanto a mesa está ocupada. */
+  releasedAt: string | null;
   /** Taxa de serviço cobrada (null enquanto a conta não foi paga). */
   serviceFee: boolean | null;
   discountReason: string | null;

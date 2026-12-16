@@ -30,6 +30,18 @@ describe.skipIf(!db)('contas das mesas (integração com o banco)', () => {
   const table = async (n: number) => (await accounts.tables()).tables[n - 1];
   const pay = (id: string, body: Partial<PayAccountDto>) =>
     accounts.pay(id, { serviceFee: true, payments: [], ...body } as PayAccountDto);
+  /** Leva o pedido até "entregue", passo a passo, como a cozinha e o garçom fariam. */
+  const deliver = async (id: string) => {
+    await orders.updateStatus(id, 'preparando');
+    await orders.updateStatus(id, 'pronto');
+    return orders.updateStatus(id, 'entregue');
+  };
+  const accountRow = async (id: string) =>
+    (await ds.query(`SELECT status, closed_at, released_at FROM accounts WHERE id = $1`, [id]))[0] as {
+      status: string;
+      closed_at: Date | null;
+      released_at: Date | null;
+    };
 
   it('dois pedidos na mesa 5 entram na mesma conta, com o consumo somado, e a mesa fica ocupada', async () => {
     const first = await order(5, [['hamburguer', 2]]);
@@ -57,7 +69,8 @@ describe.skipIf(!db)('contas das mesas (integração com o banco)', () => {
     expect((await table(8)).subtotalCents).toBe(subtotal);
 
     const paid = await pay(kept.accountId!, { serviceFee: false, payments: [{ method: 'pix', amountCents: subtotal }] });
-    expect(paid).toMatchObject({ status: 'paga', subtotalCents: subtotal, totalCents: subtotal });
+    // O pedido mantido ainda está na cozinha: a conta fica paga, aguardando a entrega.
+    expect(paid).toMatchObject({ status: 'aguardando', subtotalCents: subtotal, totalCents: subtotal });
   });
 
   it('mesa fechando não aceita pedido novo até ser reaberta', async () => {
@@ -80,6 +93,7 @@ describe.skipIf(!db)('contas das mesas (integração com o banco)', () => {
     const subtotal = 2 * (await price('hamburguer')) + 2 * (await price('refri'));
     const total = Math.round(subtotal * 1.1);
     const half = Math.ceil(total / 2);
+    await deliver(o.id);
     await accounts.requestBill(o.accountId!);
 
     const paid = await pay(o.accountId!, {
@@ -158,6 +172,92 @@ describe.skipIf(!db)('contas das mesas (integração com o banco)', () => {
     expect(row).toMatchObject({ source: 'salao', auto_bill_at: null, auto_close_at: null });
   });
 
+  describe('mesa paga aguardando a entrega', () => {
+    it('pagar a mesa 12 com itens em preparo deixa a mesa aguardando; ela só fica livre quando o último pedido é entregue', async () => {
+      const first = await order(12, [['hamburguer', 1]]);
+      const second = await order(12, [['refri', 2]]);
+      await deliver(first.id);
+      await orders.updateStatus(second.id, 'preparando');
+      const subtotal = (await price('hamburguer')) + 2 * (await price('refri'));
+
+      const paid = await pay(first.accountId!, { serviceFee: false, payments: [{ method: 'pix', amountCents: subtotal }] });
+      expect(paid).toMatchObject({ status: 'aguardando', totalCents: subtotal, releasedAt: null });
+      expect(paid.closedAt).not.toBeNull();
+      expect(await table(12)).toMatchObject({ status: 'aguardando', accountId: first.accountId, itemsInKitchen: 2 });
+
+      // Nesse meio-tempo a mesa não aceita pedido nem reabre, e a conta não pode ser paga de novo.
+      await expect(order(12, [['batata', 1]])).rejects.toBeInstanceOf(ConflictException);
+      await expect(order(12, [['batata', 1]])).rejects.toThrow(/aguarda a entrega/);
+      await expect(accounts.reopen(first.accountId!)).rejects.toBeInstanceOf(ConflictException);
+      await expect(pay(first.accountId!, { serviceFee: false, payments: [{ method: 'pix', amountCents: subtotal }] })).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+
+      // Já entra no caixa do dia (pelo horário do pagamento).
+      expect((await reports.summary()).billing).toMatchObject({ accounts: 1, revenueCents: subtotal });
+      expect((await accounts.listPaid()).accounts.map((a) => a.id)).toEqual([first.accountId]);
+
+      await orders.updateStatus(second.id, 'pronto');
+      expect((await table(12)).status).toBe('aguardando');
+      const delivered = await orders.updateStatus(second.id, 'entregue');
+
+      const row = await accountRow(first.accountId!);
+      expect(row.status).toBe('paga');
+      expect(row.released_at!.getTime()).toBe(new Date(delivered.deliveredAt!).getTime());
+      expect(await table(12)).toMatchObject({ status: 'livre', accountId: null });
+      const next = await order(12, [['batata', 1]]);
+      expect(next.accountId).not.toBe(first.accountId);
+    });
+
+    it('cancelar o último pedido pendente também libera a mesa', async () => {
+      const kept = await order(14, [['batata', 1]]);
+      const pending = await order(14, [['picanha', 1]]);
+      await deliver(kept.id);
+      const subtotal = await price('batata');
+      await accounts.requestBill(kept.accountId!);
+      // O pagamento cobre tudo, inclusive a picanha que ainda está na cozinha.
+      const total = (await price('picanha')) + subtotal;
+      const paid = await pay(kept.accountId!, { serviceFee: false, payments: [{ method: 'credito', amountCents: total }] });
+      expect(paid.status).toBe('aguardando');
+
+      await orders.cancel(pending.id, 'Cliente desistiu');
+      expect((await accountRow(kept.accountId!)).status).toBe('paga');
+      expect((await table(14)).status).toBe('livre');
+    });
+
+    it('pagar sem nada na cozinha libera a mesa na hora', async () => {
+      const o = await order(15, [['refri', 1]]);
+      await deliver(o.id);
+      const subtotal = await price('refri');
+      const paid = await pay(o.accountId!, { serviceFee: false, payments: [{ method: 'debito', amountCents: subtotal }] });
+      expect(paid.status).toBe('paga');
+      expect(paid.releasedAt).toBe(paid.closedAt);
+      expect((await table(15)).status).toBe('livre');
+    });
+
+    it('a cozinha virtual entregando o último pedido também libera a mesa', async () => {
+      const o = await order(16, [['batata', 1]]);
+      const subtotal = await price('batata');
+      await pay(o.accountId!, { serviceFee: false, payments: [{ method: 'pix', amountCents: subtotal }] });
+      expect((await table(16)).status).toBe('aguardando');
+
+      // Simula um pedido que a demo planejou (como os que ela assume depois de 15 min).
+      const now = Date.now();
+      await ds.query(
+        `UPDATE orders SET auto_start_at = $2, auto_ready_at = $3, auto_deliver_at = $4 WHERE id = $1`,
+        [o.id, new Date(now - 10 * 60_000), new Date(now - 6 * 60_000), new Date(now - 4 * 60_000)],
+      );
+      const demo = new DemoService(ds);
+      await demo.tick(new Date(now));
+      await new DemoService(ds).tick(new Date(now));
+      await new DemoService(ds).tick(new Date(now));
+
+      expect((await ds.query(`SELECT status FROM orders WHERE id = $1`, [o.id]))[0].status).toBe('entregue');
+      expect((await accountRow(o.accountId!)).status).toBe('paga');
+      expect((await table(16)).status).toBe('livre');
+    });
+  });
+
   it('o reset diário da demo cria mesas ocupadas e contas pagas, sem duas contas ativas na mesma mesa', async () => {
     await ds.query(`UPDATE demo_state SET seed_date = '2000-01-01', next_order_at = NULL WHERE id = 1`);
     await new DemoService(ds).tick(new Date());
@@ -165,7 +265,7 @@ describe.skipIf(!db)('contas das mesas (integração com o banco)', () => {
     const { tables } = await accounts.tables();
     const busy = tables.filter((t) => t.status !== 'livre');
     expect(busy.length).toBeGreaterThanOrEqual(3);
-    const [{ paid }] = await ds.query(`SELECT count(*)::int AS paid FROM accounts WHERE status = 'paga'`);
+    const [{ paid }] = await ds.query(`SELECT count(*)::int AS paid FROM accounts WHERE status IN ('aguardando','paga')`);
     expect(paid).toBeGreaterThan(20);
     // Todo pedido da demo tem conta e preço.
     const [{ loose }] = await ds.query(
@@ -175,7 +275,7 @@ describe.skipIf(!db)('contas das mesas (integração com o banco)', () => {
     // Conta paga: pagamentos somam o total.
     const mismatched = await ds.query(
       `SELECT a.id FROM accounts a LEFT JOIN account_payments p ON p.account_id = a.id
-        WHERE a.status = 'paga' GROUP BY a.id, a.total_cents HAVING COALESCE(sum(p.amount_cents), 0) <> a.total_cents`,
+        WHERE a.status IN ('aguardando','paga') GROUP BY a.id, a.total_cents HAVING COALESCE(sum(p.amount_cents), 0) <> a.total_cents`,
     );
     expect(mismatched).toEqual([]);
     expect((await reports.summary()).billing.accounts).toBe(paid);

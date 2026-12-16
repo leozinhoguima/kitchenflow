@@ -4,6 +4,7 @@ import {
   STATIONS,
   TABLE_COUNT,
   TABLE_STATUS_LABELS,
+  TABLE_STATUSES,
   tableStatusOf,
   type AccountDto,
   type MenuItemDto,
@@ -78,7 +79,7 @@ export function SalonScreen() {
   const account = table !== null ? (tableAccount.data?.account ?? null) : null;
   const tableStatus: TableStatus = account ? tableStatusOf(account) : table !== null ? (statuses.get(table) ?? 'livre') : 'livre';
   const itemsInKitchen = (account?.orders ?? [])
-    .filter((o) => o.status === 'novo' || o.status === 'preparando')
+    .filter((o) => o.status === 'novo' || o.status === 'preparando' || o.status === 'pronto')
     .reduce((n, o) => n + o.items.reduce((s, i) => s + i.quantity, 0), 0);
 
   const sections = useMemo(
@@ -115,7 +116,9 @@ export function SalonScreen() {
   };
   const setNotes = (id: string, notes: string) => setCart((c) => ({ ...c, [id]: { ...c[id], notes } }));
 
-  const canSend = table !== null && tableStatus !== 'fechando' && lines.length > 0 && soldOutInCart.length === 0 && !sending;
+  /** Fechando a conta ou paga aguardando a entrega: a mesa não aceita pedido novo. */
+  const locked = tableStatus === 'fechando' || tableStatus === 'aguardando';
+  const canSend = table !== null && !locked && lines.length > 0 && soldOutInCart.length === 0 && !sending;
   const send = async () => {
     if (!canSend) return;
     setSending(true);
@@ -184,7 +187,8 @@ export function SalonScreen() {
   const pay = async (acc: AccountDto, body: PayAccountBody) => {
     const paid = await api.payAccount(acc.id, body);
     setClosing(null);
-    setFeedback({ kind: 'ok', text: `Conta da mesa ${paid.tableNumber} paga · ${formatPrice(paid.totalCents)}. Mesa livre.` });
+    const after = paid.status === 'aguardando' ? 'A mesa fica livre quando tudo for entregue.' : 'Mesa livre.';
+    setFeedback({ kind: 'ok', text: `Conta da mesa ${paid.tableNumber} paga · ${formatPrice(paid.totalCents)}. ${after}` });
     refreshTables();
   };
 
@@ -270,7 +274,7 @@ export function SalonScreen() {
       <ConfirmDialog
         visible={kitchenWarning !== null}
         title={`${kitchenWarning} ${kitchenWarning === 1 ? 'item ainda em preparo' : 'itens ainda em preparo'}`}
-        message="Fechar mesmo assim? Os pedidos continuam na cozinha normalmente."
+        message="A mesa será liberada quando tudo for entregue."
         confirmLabel="Continuar"
         onConfirm={() => void openPayment()}
         onCancel={() => setKitchenWarning(null)}
@@ -280,12 +284,23 @@ export function SalonScreen() {
   );
 }
 
-/** Cores do mapa: livre (cinza), ocupada (laranja), fechando a conta (azul). A selecionada fica preenchida. */
+/**
+ * Cores do mapa: livre (cinza), ocupada (laranja), fechando a conta (azul) e paga aguardando a entrega (violeta).
+ * A selecionada fica preenchida.
+ */
 const TABLE_STYLE: Record<TableStatus, { idle: string; idleText: string; selected: string; dot: string }> = {
   livre: { idle: 'border-stone-700 bg-stone-900', idleText: 'text-stone-200', selected: 'border-brand bg-brand', dot: 'bg-stone-600' },
   ocupada: { idle: 'border-brand/70 bg-brand/15', idleText: 'text-amber-300', selected: 'border-brand bg-brand', dot: 'bg-brand' },
   fechando: { idle: 'border-sky-500 bg-sky-950', idleText: 'text-sky-300', selected: 'border-sky-400 bg-sky-500', dot: 'bg-sky-500' },
+  aguardando: {
+    idle: 'border-violet-500 bg-violet-950',
+    idleText: 'text-violet-300',
+    selected: 'border-violet-400 bg-violet-500',
+    dot: 'bg-violet-500',
+  },
 };
+/** Rótulos curtos da legenda do mapa. */
+const LEGEND: Record<TableStatus, string> = { livre: 'Livre', ocupada: 'Ocupada', fechando: 'Fechando', aguardando: 'Paga · aguardando' };
 
 /** No computador as mesas quebram em linhas: com mouse não dá para rolar uma fileira para o lado. */
 function TablePicker({
@@ -318,13 +333,15 @@ function TablePicker({
   return (
     <View>
       <View className="flex-row items-center px-4 pb-1">
-        <Text className="flex-1 text-xs font-bold uppercase tracking-wider text-stone-400">Mesa</Text>
-        {(['livre', 'ocupada', 'fechando'] as const).map((s) => (
-          <View key={s} className="ml-3 flex-row items-center">
-            <View className={`mr-1 h-2 w-2 rounded-full ${TABLE_STYLE[s].dot}`} />
-            <Text className="text-[11px] text-stone-400">{s === 'fechando' ? 'Fechando' : TABLE_STATUS_LABELS[s]}</Text>
-          </View>
-        ))}
+        <Text className="mr-1 text-xs font-bold uppercase tracking-wider text-stone-400">Mesa</Text>
+        <View className="flex-1 flex-row flex-wrap justify-end">
+          {TABLE_STATUSES.map((s) => (
+            <View key={s} className="ml-3 flex-row items-center">
+              <View className={`mr-1 h-2 w-2 rounded-full ${TABLE_STYLE[s].dot}`} />
+              <Text className="text-[11px] text-stone-400">{LEGEND[s]}</Text>
+            </View>
+          ))}
+        </View>
       </View>
       {wrap ? (
         <View className="flex-row flex-wrap px-4">{buttons}</View>
@@ -410,9 +427,13 @@ const STATUS_PILL: Record<TableStatus, string> = {
   livre: 'bg-stone-800 text-stone-300',
   ocupada: 'bg-brand/20 text-amber-300',
   fechando: 'bg-sky-950 text-sky-300',
+  aguardando: 'bg-violet-950 text-violet-300',
 };
 
-/** Botões da conta: Fechar conta (mesa ocupada) ou Reabrir / Ir para pagamento (mesa fechando). */
+/**
+ * Botões da conta: Fechar conta (mesa ocupada), Reabrir / Ir para pagamento (mesa fechando) ou,
+ * depois de paga com pedidos na cozinha, só o aviso de que a mesa fica livre sozinha.
+ */
 function AccountActions({
   account,
   busy,
@@ -426,6 +447,15 @@ function AccountActions({
   onReopen: () => void;
   onPay: () => void;
 }) {
+  if (account.status === 'aguardando') {
+    return (
+      <View className="rounded-xl border border-violet-500/60 bg-violet-950 px-3 py-2.5">
+        <Text className="text-sm font-semibold text-violet-200">
+          Conta paga · {formatPrice(account.totalCents)}. A mesa fica livre quando tudo for entregue.
+        </Text>
+      </View>
+    );
+  }
   if (account.status === 'fechando') {
     return (
       <View className="flex-row">
@@ -489,6 +519,8 @@ function OrderSummary(props: {
       ? 'Escolha a mesa'
       : tableStatus === 'fechando'
         ? 'Mesa fechando a conta'
+        : tableStatus === 'aguardando'
+          ? 'Mesa aguardando a entrega'
         : lines.length === 0
           ? 'Adicione itens do cardápio'
           : soldOutInCart.length
@@ -568,7 +600,7 @@ function OrderSummary(props: {
         </Pressable>
       ) : null}
 
-      {tableStatus === 'fechando' && compact ? <View className="mb-3">{props.accountActions}</View> : null}
+      {(tableStatus === 'fechando' || tableStatus === 'aguardando') && compact ? <View className="mb-3">{props.accountActions}</View> : null}
 
       <TextInput
         value={props.orderNotes}
@@ -576,7 +608,7 @@ function OrderSummary(props: {
         placeholder="Observação do pedido (opcional)"
         placeholderTextColor="#78716c"
         maxLength={200}
-        editable={tableStatus !== 'fechando'}
+        editable={tableStatus !== 'fechando' && tableStatus !== 'aguardando'}
         className="mb-3 rounded-lg bg-stone-800 px-3 py-2.5 text-sm text-stone-100"
       />
 

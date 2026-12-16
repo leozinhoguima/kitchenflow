@@ -8,15 +8,37 @@ import { MenuItem } from '../database/entities/menu-item.entity.js';
 import { OrderEvent } from '../database/entities/order-event.entity.js';
 import { OrderItem } from '../database/entities/order-item.entity.js';
 import { Order } from '../database/entities/order.entity.js';
+import { releaseDoneAccounts } from '../accounts/release.js';
 import { withEventSql } from '../orders/order-events.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { DemoFloor, type FloorAccount } from './floor.js';
 import { MENU_SEED } from './menu-seed.js';
-import { dueArrivals, fitToMenu, HISTORY_MS, planOrder } from './planner.js';
+import { accountDelays, dueArrivals, fitToMenu, HISTORY_MS, planOrder, TAKEOVER_MS, takeoverTimes } from './planner.js';
 import { saoPauloDate } from './sao-paulo-date.js';
 
 /** Intervalo mínimo entre duas rodadas na mesma instância (o app consulta a cada poucos segundos). */
 const TICK_THROTTLE_MS = 1_500;
+
+/**
+ * Pedido do visitante parado: lançado pelo Salão, ainda não entregue, sem planejamento da demo e sem
+ * nenhuma mudança desde $IDLE (agora − TAKEOVER_MS).
+ */
+const IDLE_ORDER_SQL = (idle: string) => `
+  o.source = 'salao' AND o.status IN ('novo','preparando','pronto') AND o.auto_deliver_at IS NULL
+  AND GREATEST(o.created_at, o.started_at, o.ready_at) <= ${idle}`;
+
+/**
+ * Conta do visitante parada: aberta ou fechando, sem pedido pendente e sem nenhuma atividade
+ * (pedido novo, mudança de pedido ou pedido de conta) desde $IDLE.
+ */
+const IDLE_ACCOUNT_SQL = (idle: string) => `
+  a.source = 'salao' AND a.status IN ('aberta','fechando')
+  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.account_id = a.id AND o.status IN ('novo','preparando','pronto'))
+  AND GREATEST(
+        a.opened_at, a.bill_requested_at,
+        (SELECT max(GREATEST(o.created_at, o.started_at, o.ready_at, o.delivered_at, o.cancelled_at))
+           FROM orders o WHERE o.account_id = a.id)
+      ) <= ${idle}`;
 
 export interface DemoStatus {
   serverNow: string;
@@ -67,20 +89,24 @@ export class DemoService {
     let tablesChanged = 0;
     const today = saoPauloDate(now);
 
+    const idleSince = new Date(now.getTime() - TAKEOVER_MS);
+
     // Caminho rápido (sem trava): na maioria das chamadas não há nada para gerar.
     const [state] = await this.dataSource.query(
       `SELECT seed_date::text AS seed_date, next_order_at,
               EXISTS (SELECT 1 FROM accounts
                        WHERE source = 'demo'
                          AND ((status = 'aberta' AND auto_bill_at <= $1) OR (status = 'fechando' AND auto_close_at <= $1))
-                     ) AS accounts_due
+                     ) AS accounts_due,
+              EXISTS (SELECT 1 FROM orders o WHERE ${IDLE_ORDER_SQL('$2')}) AS orders_idle,
+              EXISTS (SELECT 1 FROM accounts a WHERE ${IDLE_ACCOUNT_SQL('$2')}) AS accounts_idle
          FROM demo_state WHERE id = 1`,
-      [now],
+      [now, idleSince],
     );
     const needsReset = state?.seed_date !== today;
     const needsOrders = !state?.next_order_at || new Date(state.next_order_at) <= now;
 
-    if (needsReset || needsOrders || state?.accounts_due) {
+    if (needsReset || needsOrders || state?.accounts_due || state?.orders_idle || state?.accounts_idle) {
       await this.dataSource.transaction(async (m) => {
         // A trava garante que duas chamadas simultâneas não gerem pedidos repetidos.
         const [locked] = await m.query(
@@ -93,6 +119,8 @@ export class DemoService {
           this.logger.log(`Reset diário da demo (${today})`);
         } else {
           nextAt = locked.next_order_at ? new Date(locked.next_order_at) : now;
+          // O visitante foi embora: a demo assume os pedidos e as contas dele que ficaram parados.
+          tablesChanged += await this.takeOver(m, today, now, idleSince);
         }
         const floor = new DemoFloor(today, await this.loadFloor(m));
         if (nextAt <= now) {
@@ -105,17 +133,53 @@ export class DemoService {
         }
         // Contas da demo que já deviam ter pedido a conta ou pago (outra chamada pode ter feito enquanto esperávamos a trava).
         floor.advanceTo(now);
-        tablesChanged = created + (await this.saveFloor(m, floor));
+        tablesChanged += created + (await this.saveFloor(m, floor));
       });
     }
 
-    const advanced = await this.autoAdvance(now);
+    const { advanced, released } = await this.autoAdvance(now);
     // Depois do COMMIT: quem receber o aviso e consultar a API já encontra os pedidos.
     this.realtime?.ordersChanged({ created, advanced });
-    if (tablesChanged) this.realtime?.tablesChanged([]);
+    if (tablesChanged || released.length) this.realtime?.tablesChanged(released);
   }
 
-  /** Contas ativas (abertas ou fechando), com o que a simulação do salão precisa saber de cada uma. */
+  /**
+   * A demo não mexe no que o visitante lançou, mas assume o que ficou parado por TAKEOVER_MS:
+   * - pedido: ganha horários de preparo, pronto e entrega a partir de agora (a cozinha virtual avança);
+   * - conta sem pedido pendente: passa a ser da demo, que pede a conta agora e paga alguns minutos depois.
+   * Devolve quantas contas mudaram.
+   */
+  private async takeOver(m: EntityManager, day: string, now: Date, idleSince: Date): Promise<number> {
+    const orders: { id: string }[] = await m.query(
+      `SELECT o.id FROM orders o WHERE ${IDLE_ORDER_SQL('$1')} FOR UPDATE SKIP LOCKED`,
+      [idleSince],
+    );
+    for (const { id } of orders) {
+      const t = takeoverTimes(id, now);
+      await m.query(
+        `UPDATE orders SET auto_start_at = $2, auto_ready_at = $3, auto_deliver_at = $4 WHERE id = $1 AND auto_deliver_at IS NULL`,
+        [id, t.startAt, t.readyAt, t.deliverAt],
+      );
+    }
+
+    const accounts: { id: string; table_number: number; opened_at: Date }[] = await m.query(
+      `SELECT a.id, a.table_number, a.opened_at FROM accounts a WHERE ${IDLE_ACCOUNT_SQL('$1')} FOR UPDATE SKIP LOCKED`,
+      [idleSince],
+    );
+    for (const a of accounts) {
+      const { payAfterMs } = accountDelays(day, a.table_number, new Date(a.opened_at));
+      await m.query(
+        `UPDATE accounts SET source = 'demo', auto_bill_at = $2, auto_close_at = $3 WHERE id = $1`,
+        [a.id, now, new Date(now.getTime() + payAfterMs)],
+      );
+    }
+    if (orders.length || accounts.length) {
+      this.logger.log(`Demo assumiu ${orders.length} pedido(s) e ${accounts.length} conta(s) parados do visitante`);
+    }
+    return accounts.length;
+  }
+
+  /** Contas ativas (abertas, fechando ou pagas aguardando a entrega), com o que a simulação do salão precisa saber. */
   private async loadFloor(m: EntityManager): Promise<FloorAccount[]> {
     const rows: {
       id: string;
@@ -139,7 +203,7 @@ export class DemoService {
         FROM accounts a
         LEFT JOIN orders o ON o.account_id = a.id
         LEFT JOIN order_items i ON i.order_id = o.id
-       WHERE a.status IN ('aberta','fechando')
+       WHERE a.status IN ('aberta','fechando','aguardando')
        GROUP BY a.id`);
     return rows.map((r) => ({
       id: r.id,
@@ -177,6 +241,8 @@ export class DemoService {
         openedAt: a.openedAt,
         billRequestedAt: a.billRequestedAt,
         closedAt: a.closedAt,
+        // A demo só paga quando todos os pedidos da conta já foram entregues: a mesa fica livre na hora.
+        ...(a.status === 'paga' ? { releasedAt: a.closedAt } : {}),
         autoBillAt: a.status === 'paga' ? null : a.autoBillAt,
         autoCloseAt: a.status === 'paga' ? null : a.autoCloseAt,
         ...(a.payment
@@ -295,19 +361,27 @@ export class DemoService {
   }
 
   /**
-   * "Cozinha virtual": avança os pedidos da demo conforme o planejado.
-   * Se alguém já mexeu no pedido, respeita: só avança a partir do status atual,
+   * "Cozinha virtual": avança os pedidos planejados pela demo (os dela e os do visitante que ela assumiu)
+   * conforme os horários. Se alguém já mexeu no pedido, respeita: só avança a partir do status atual,
    * com um tempo mínimo depois da última mudança.
+   * Na mesma transação, libera as mesas pagas cujo último pedido acabou de ser entregue.
+   * Devolve quantas mudanças de status foram feitas e as mesas liberadas.
    */
-  /** Devolve quantas mudanças de status foram feitas. */
-  private async autoAdvance(now: Date): Promise<number> {
-    // Cada passo muda o pedido e grava o histórico no mesmo comando (veja withEventSql).
-    const step = async (update: string, from: OrderStatus, to: OrderStatus): Promise<number> =>
-      ((await this.dataSource.query(withEventSql(update, from, to, 'demo'), [now])) as unknown[]).length;
+  private async autoAdvance(now: Date): Promise<{ advanced: number; released: number[] }> {
+    return this.dataSource.transaction(async (m) => {
+      // Cada passo muda o pedido e grava o histórico no mesmo comando (veja withEventSql).
+      const step = async (update: string, from: OrderStatus, to: OrderStatus): Promise<number> =>
+        ((await m.query(withEventSql(update, from, to, 'demo'), [now])) as unknown[]).length;
+      const advanced = await this.advanceSteps(step);
+      const released = advanced ? await releaseDoneAccounts(m) : [];
+      return { advanced, released };
+    });
+  }
 
+  private async advanceSteps(step: (update: string, from: OrderStatus, to: OrderStatus) => Promise<number>): Promise<number> {
     const started = await step(
       `UPDATE orders SET status = 'preparando', started_at = auto_start_at
-        WHERE source = 'demo' AND status = 'novo' AND auto_start_at <= $1
+        WHERE (source = 'demo' OR auto_deliver_at IS NOT NULL) AND status = 'novo' AND auto_start_at <= $1
         RETURNING id, started_at AS at`,
       'novo',
       'preparando',
@@ -315,7 +389,7 @@ export class DemoService {
     const ready = await step(
       `UPDATE orders SET status = 'pronto',
               ready_at = GREATEST(auto_ready_at, started_at + interval '45 seconds')
-        WHERE source = 'demo' AND status = 'preparando'
+        WHERE (source = 'demo' OR auto_deliver_at IS NOT NULL) AND status = 'preparando'
           AND GREATEST(auto_ready_at, started_at + interval '45 seconds') <= $1
         RETURNING id, ready_at AS at`,
       'preparando',
@@ -324,7 +398,7 @@ export class DemoService {
     const delivered = await step(
       `UPDATE orders SET status = 'entregue',
               delivered_at = GREATEST(auto_deliver_at, ready_at + interval '60 seconds')
-        WHERE source = 'demo' AND status = 'pronto'
+        WHERE (source = 'demo' OR auto_deliver_at IS NOT NULL) AND status = 'pronto'
           AND GREATEST(auto_deliver_at, ready_at + interval '60 seconds') <= $1
         RETURNING id, delivered_at AS at`,
       'pronto',

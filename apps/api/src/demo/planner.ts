@@ -213,7 +213,7 @@ export function fitToMenu(
  * ------------------------------------------------------------------------- */
 
 /** Chance de um pedido novo entrar numa conta da demo já aberta (rodada de bebidas, sobremesa...). */
-export const JOIN_CHANCE = 0.45;
+export const JOIN_CHANCE = 0.55;
 
 /** Sorteio da mesa do pedido que chega em `at`: entrar numa conta aberta ou abrir uma nova. */
 export function tableRoll(day: string, at: Date): { join: boolean; pick: number } {
@@ -222,12 +222,38 @@ export function tableRoll(day: string, at: Date): { join: boolean; pick: number 
 }
 
 /**
- * Ritmo do fechamento de uma conta da demo: depois da última entrega, a mesa pede a conta
- * (fica "fechando") em 2 a 5 min e paga 2 a 4 min depois.
+ * Ritmo do fechamento de uma conta da demo: depois da última entrega a mesa ainda fica um tempo
+ * (sobremesa, café, conversa), pede a conta 8 a 20 min depois (fica "fechando") e paga 2 a 5 min
+ * depois disso. Ou seja, de 10 a 25 min entre a última entrega e o pagamento.
  */
+export const BILL_AFTER_S = [8 * 60, 20 * 60] as const;
+export const PAY_AFTER_S = [2 * 60, 5 * 60] as const;
+
 export function accountDelays(day: string, table: number, openedAt: Date): { billAfterMs: number; payAfterMs: number } {
   const rng = new Rng(`${day}|account|${table}|${openedAt.toISOString()}`);
-  return { billAfterMs: rng.int(120, 300) * 1000, payAfterMs: rng.int(120, 240) * 1000 };
+  return { billAfterMs: rng.int(...BILL_AFTER_S) * 1000, payAfterMs: rng.int(...PAY_AFTER_S) * 1000 };
+}
+
+/* ---------------------------------------------------------------------------
+ * Pedidos e contas do visitante
+ *
+ * A demo não mexe no que o visitante lançou pelo Salão: quem testa acompanha e move o próprio pedido.
+ * Se ficar parado por TAKEOVER_MS (o visitante foi embora), a demo assume, para a fila não travar.
+ * ------------------------------------------------------------------------- */
+
+/** Tempo parado (sem nenhuma mudança) até a demo assumir um pedido ou uma conta do visitante. */
+export const TAKEOVER_MS = 15 * 60 * 1000;
+
+/**
+ * Quando a demo assume um pedido parado em `at`: começa o preparo em 30 a 90 s, fica pronto em 2 a 4 min
+ * e é entregue 1 a 3 min depois (o pedido já esperou demais; aqui a cozinha só esvazia a fila).
+ */
+export function takeoverTimes(orderId: string, at: Date): { startAt: Date; readyAt: Date; deliverAt: Date } {
+  const rng = new Rng(`takeover|${orderId}|${at.toISOString()}`);
+  const startAt = new Date(at.getTime() + rng.int(30, 90) * 1000);
+  const readyAt = new Date(startAt.getTime() + rng.int(120, 240) * 1000);
+  const deliverAt = new Date(readyAt.getTime() + rng.int(60, 180) * 1000);
+  return { startAt, readyAt, deliverAt };
 }
 
 const DISCOUNT_REASONS = [
@@ -246,12 +272,19 @@ export interface PlannedPayment {
 /** Notas para o "valor recebido" em dinheiro, em centavos (R$ 10, 20, 50 e 100). */
 const CASH_STEPS = [1000, 2000, 5000, 10000] as const;
 
-/** Como a mesa da demo paga a conta: serviço, às vezes desconto, uma ou duas formas, troco no dinheiro. */
+/**
+ * Como a mesa da demo paga a conta:
+ * - serviço de 10% em ~88% das contas (às vezes o cliente pede para tirar);
+ * - desconto raro (~5%), sempre com motivo;
+ * - ~25% dividem igualmente entre 2 a 4 pessoas (cada uma escolhe a forma);
+ * - ~15% pagam misto (uma parte em dinheiro, o resto no cartão ou Pix);
+ * - o resto paga tudo numa forma só. Dinheiro sempre com o valor recebido e o troco.
+ */
 export function planPayment(day: string, table: number, openedAt: Date, subtotalCents: number): PlannedPayment {
   const rng = new Rng(`${day}|pay|${table}|${openedAt.toISOString()}`);
-  const serviceFee = rng.chance(0.9);
+  const serviceFee = rng.chance(0.88);
   let discount: PlannedPayment['discount'] = null;
-  if (subtotalCents > 0 && rng.chance(0.1)) {
+  if (subtotalCents > 0 && rng.chance(0.05)) {
     const reason = rng.pick(DISCOUNT_REASONS);
     discount = rng.chance(0.5)
       ? { type: 'percentual', value: rng.pick([5, 10, 15] as const), reason }
@@ -270,14 +303,38 @@ export function planPayment(day: string, table: number, openedAt: Date, subtotal
       ],
       (x) => x.w,
     ).m;
-  // Às vezes a mesa divide entre duas formas de pagamento (metade em cada).
-  const parts = rng.chance(0.3) && totalCents >= 200 ? splitEvenly(totalCents, 2) : [totalCents];
-  const payments = parts.map((amountCents) => {
-    const m = method();
+  const pay = (m: PaymentMethod, amountCents: number): PlannedPayment['payments'][number] => {
     if (m !== 'dinheiro') return { method: m, amountCents, receivedCents: null, changeCents: null };
     const step = rng.pick(CASH_STEPS);
     const receivedCents = rng.chance(0.2) ? amountCents : Math.ceil(amountCents / step) * step;
     return { method: m, amountCents, receivedCents, changeCents: receivedCents - amountCents };
-  });
-  return { serviceFee, discount, payments };
+  };
+
+  const kind = rng.weighted(
+    [
+      { k: 'dividida' as const, w: 25 },
+      { k: 'misto' as const, w: 15 },
+      { k: 'uma' as const, w: 60 },
+    ],
+    (x) => x.w,
+  ).k;
+  // Dividida igualmente: cada pessoa paga a sua parte (os centavos que sobram ficam com as primeiras).
+  if (kind === 'dividida' && totalCents >= 400) {
+    const people = rng.int(2, 4);
+    return { serviceFee, discount, payments: splitEvenly(totalCents, people).map((amount) => pay(method(), amount)) };
+  }
+  // Misto: uma parte em notas (dinheiro trocado, sem troco) e o resto no cartão ou no Pix.
+  const cashPart = Math.floor(totalCents / 2 / 1000) * 1000;
+  if (kind === 'misto' && cashPart >= 1000) {
+    const rest = rng.pick(['pix', 'debito', 'credito'] as const);
+    return {
+      serviceFee,
+      discount,
+      payments: [
+        { method: 'dinheiro', amountCents: cashPart, receivedCents: cashPart, changeCents: 0 },
+        pay(rest, totalCents - cashPart),
+      ],
+    };
+  }
+  return { serviceFee, discount, payments: [pay(method(), totalCents)] };
 }

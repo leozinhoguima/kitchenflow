@@ -61,18 +61,18 @@ export class ReportsService {
         [TIMEZONE],
       ),
       this.db.query(`SELECT min(created_at) AS since FROM orders`),
-      // Caixa: só contas pagas.
+      // Caixa: contas pagas, inclusive as que ainda aguardam a entrega de algum pedido.
       this.db.query(`
         SELECT count(*)::int AS accounts,
                COALESCE(sum(total_cents), 0)::int AS revenue,
                COALESCE(sum(service_cents), 0)::int AS service,
                COALESCE(sum(discount_cents), 0)::int AS discount,
                count(*) FILTER (WHERE discount_cents > 0)::int AS discounted
-          FROM accounts WHERE status = 'paga'`),
+          FROM accounts WHERE status IN ('aguardando','paga')`),
       this.db.query(`
         SELECT p.method, sum(p.amount_cents)::int AS amount, count(*)::int AS payments
           FROM account_payments p
-          JOIN accounts a ON a.id = p.account_id AND a.status = 'paga'
+          JOIN accounts a ON a.id = p.account_id AND a.status IN ('aguardando','paga')
          GROUP BY p.method`),
     ]);
     const methodRows = new Map<string, { amount: number; payments: number }>(
