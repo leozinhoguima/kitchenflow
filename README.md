@@ -13,11 +13,11 @@ Funciona direto no navegador do computador, sem instalar nada. No celular, use o
 
 | Cozinha no tablet | Salão no tablet | Retirada no tablet |
 | --- | --- | --- |
-| ![Cozinha no tablet: três colunas com pedidos e cronômetros coloridos; na coluna Pronto, o pedido aguarda a retirada no balcão](docs/screens/cozinha-tablet.png) | ![Salão no tablet: mapa de mesas com quatro cores e a mesa 22 paga, aguardando a entrega dos pedidos](docs/screens/salao-tablet.png) | ![Retirada no tablet: pedidos prontos com o número da mesa em destaque](docs/screens/retirada-tablet.png) |
+| ![Cozinha no tablet: três colunas com pedidos e cronômetros coloridos; na coluna Novo, um pedido com o selo Seu pedido; na coluna Pronto, o pedido aguarda a retirada no balcão](docs/screens/cozinha-tablet.png) | ![Salão no tablet: mapa de mesas com quatro cores e a mesa 22 paga, aguardando a entrega dos pedidos](docs/screens/salao-tablet.png) | ![Retirada no tablet: pedidos prontos com o número da mesa em destaque](docs/screens/retirada-tablet.png) |
 
-| Salão no celular | Fechar conta | Relatórios no celular |
-| --- | --- | --- |
-| ![Salão no celular: mapa de mesas por cor, com a legenda livre, ocupada, fechando e paga aguardando, e a faixa com o consumo da mesa](docs/screens/salao-celular.png) | ![Fechar conta no celular: serviço de 10%, conta dividida por 2 e um pagamento em Pix lançado](docs/screens/fechar-conta-celular.png) | ![Relatórios no celular: caixa do dia com faturamento, ticket médio, serviço, descontos e formas de pagamento](docs/screens/relatorios-celular.png) |
+| Cozinha no celular | Salão no celular | Fechar conta | Relatórios no celular |
+| --- | --- | --- | --- |
+| ![Cozinha no celular: aba Pronto com os pedidos aguardando a retirada no balcão e o link marcar entregue](docs/screens/cozinha-celular.png) | ![Salão no celular: mapa de mesas por cor, com a legenda livre, ocupada, fechando e paga aguardando, e a faixa com o consumo da mesa](docs/screens/salao-celular.png) | ![Fechar conta no celular: serviço de 10%, conta dividida por 2 e um pagamento em Pix lançado](docs/screens/fechar-conta-celular.png) | ![Relatórios no celular: caixa do dia com faturamento, ticket médio, serviço, descontos e formas de pagamento](docs/screens/relatorios-celular.png) |
 
 | Cardápio no celular | Gerenciar disponibilidade |
 | --- | --- |
