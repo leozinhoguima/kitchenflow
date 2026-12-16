@@ -9,7 +9,7 @@ Os pedidos entram numa fila; a cozinha marca **preparando** e **pronto**; cada p
 
 Funciona direto no navegador do computador, sem instalar nada. No celular, use o QR code em [Experimente](#experimente).
 
-![No Salão, um pedido é lançado na mesa 5 e aparece no consumo da mesa; a conta é fechada com serviço de 10%, dividida por 2 e paga metade no Pix e metade em dinheiro com troco; a conta aparece nos Relatórios](docs/kitchenflow-demo.gif)
+![No Salão, um pedido é lançado na mesa 12 e aparece no consumo da mesa; ao fechar a conta surge o aviso de 2 itens ainda em preparo, avisando que a mesa será liberada quando tudo for entregue; a conta é fechada com serviço de 10%, dividida por 2 e paga metade no Pix e metade em dinheiro com troco; a mesa fica violeta, paga e aguardando a entrega, e a conta aparece nos Relatórios](docs/kitchenflow-demo.gif)
 
 | Cozinha no tablet | Salão no tablet | Retirada no tablet |
 | --- | --- | --- |
